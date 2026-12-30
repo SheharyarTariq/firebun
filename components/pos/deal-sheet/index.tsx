@@ -13,7 +13,7 @@ import NumberStepper from "@/components/common/NumberStepper";
 import type { CatalogItem, CatalogSlot } from "@/server/orders/queries";
 import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
-import { formatMoney } from "@/utils/helper";
+import { formatMoney, isDefaultSize } from "@/utils/helper";
 import { useCart, type CartSlotChoice } from "../cart-store";
 
 interface DealSheetProps {
@@ -40,7 +40,7 @@ function initialPicks(slots: CatalogSlot[]): Picks {
 }
 
 const optionLabel = (o: CatalogSlot["options"][number]) =>
-  `${o.itemName}${o.variantName !== "Regular" ? ` · ${o.variantName}` : ""}`;
+  `${o.itemName}${!isDefaultSize(o.variantName) ? ` · ${o.variantName}` : ""}`;
 
 export default function DealSheet({ open, onOpenChange, item: itemProp, onAvailabilityChange }: DealSheetProps) {
   const addLine = useCart((s) => s.addLine);

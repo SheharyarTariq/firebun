@@ -131,7 +131,7 @@ export default function PrinterPanel({ onReady, hideTestPrint = false }: Printer
 
       {prefs.transport === "rawbt" && (
         <div className="space-y-2 rounded-field border border-border p-3 text-sm">
-          <p>Install RawBT, open it once and select the Fire Bun printer under Settings → Connection.</p>
+          <p>Install RawBT, open it once and select your printer under Settings → Connection.</p>
           <a
             href={RAWBT_PLAY_URL}
             target="_blank"

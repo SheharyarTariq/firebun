@@ -13,7 +13,7 @@ import {
   type StockCountFormInput,
   type WastageFormInput,
 } from "@/components/inventory/schema";
-import { requireAdmin } from "@/server/auth/dal";
+import { requireShopAdmin } from "@/server/auth/dal";
 import {
   createItem,
   deleteInventoryItem,
@@ -36,9 +36,9 @@ function revalidateInventory() {
 export async function createInventoryItemAction(
   input: InventoryItemFormInput
 ): Promise<ActionResult<{ id: number }>> {
-  await requireAdmin();
+  const { shopId } = await requireShopAdmin();
   return validatedAction(inventoryItemSchema, input, async () => {
-    const item = await createItem(input);
+    const item = await createItem(shopId, input);
     revalidateInventory();
     return { id: item.id };
   });
@@ -48,9 +48,9 @@ export async function updateInventoryItemAction(
   id: number,
   input: InventoryItemFormInput
 ): Promise<ActionResult<void>> {
-  await requireAdmin();
+  const { shopId } = await requireShopAdmin();
   return validatedAction(inventoryItemSchema, input, async () => {
-    await updateItem(id, input);
+    await updateItem(shopId, id, input);
     revalidateInventory();
   });
 }
@@ -58,36 +58,36 @@ export async function updateInventoryItemAction(
 export async function recordPurchaseAction(
   input: PurchaseFormInput
 ): Promise<ActionResult<{ purchaseId: number; currentQty: number }>> {
-  const user = await requireAdmin();
+  const user = await requireShopAdmin();
   return validatedAction(purchaseSchema, input, async () => {
-    const result = await recordPurchase(input, user.id);
+    const result = await recordPurchase(user.shopId, input, user.id);
     revalidateInventory();
     return { purchaseId: result.purchaseId, currentQty: result.item.currentQty };
   });
 }
 
 export async function deletePurchaseAction(purchaseId: number): Promise<ActionResult<{ currentQty: number }>> {
-  await requireAdmin();
+  const { shopId } = await requireShopAdmin();
   return runAction(async () => {
-    const item = await deletePurchase(purchaseId);
+    const item = await deletePurchase(shopId, purchaseId);
     revalidateInventory();
     return { currentQty: item.currentQty };
   });
 }
 
 export async function deleteMovementAction(movementId: number): Promise<ActionResult<{ currentQty: number }>> {
-  await requireAdmin();
+  const { shopId } = await requireShopAdmin();
   return runAction(async () => {
-    const item = await deleteMovement(movementId);
+    const item = await deleteMovement(shopId, movementId);
     revalidateInventory();
     return { currentQty: item.currentQty };
   });
 }
 
 export async function deleteInventoryItemAction(id: number): Promise<ActionResult<void>> {
-  await requireAdmin();
+  const { shopId } = await requireShopAdmin();
   return runAction(async () => {
-    await deleteInventoryItem(id);
+    await deleteInventoryItem(shopId, id);
     revalidateInventory();
   });
 }
@@ -96,9 +96,9 @@ export async function setStockCountAction(
   itemId: number,
   input: StockCountFormInput
 ): Promise<ActionResult<{ currentQty: number; delta: number }>> {
-  const user = await requireAdmin();
+  const user = await requireShopAdmin();
   return validatedAction(stockCountSchema, input, async () => {
-    const result = await setStockCount(itemId, input, user.id);
+    const result = await setStockCount(user.shopId, itemId, input, user.id);
     revalidateInventory();
     return { currentQty: result.item.currentQty, delta: result.delta };
   });
@@ -108,18 +108,18 @@ export async function recordWastageAction(
   itemId: number,
   input: WastageFormInput
 ): Promise<ActionResult<{ currentQty: number }>> {
-  const user = await requireAdmin();
+  const user = await requireShopAdmin();
   return validatedAction(wastageSchema, input, async () => {
-    const item = await recordWastage(itemId, input, user.id);
+    const item = await recordWastage(user.shopId, itemId, input, user.id);
     revalidateInventory();
     return { currentQty: item.currentQty };
   });
 }
 
 export async function setLowStockLimitsAction(input: LowStockLimitsFormInput): Promise<ActionResult<void>> {
-  await requireAdmin();
+  const { shopId } = await requireShopAdmin();
   return validatedAction(lowStockLimitsSchema, input, async () => {
-    await setLowStockLimits(input.limits);
+    await setLowStockLimits(shopId, input.limits);
     revalidateInventory();
   });
 }

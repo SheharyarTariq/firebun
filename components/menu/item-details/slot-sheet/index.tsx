@@ -17,7 +17,7 @@ import NumberStepper from "@/components/common/NumberStepper";
 import type { DealSlotFull, VariantChoice } from "@/server/menu/queries";
 import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
-import { formatMoney } from "@/utils/helper";
+import { capsName, formatMoney, isDefaultSize } from "@/utils/helper";
 import { validateAndSetErrors } from "@/utils/validation";
 import { dealSlotSchema } from "../../schema";
 
@@ -53,7 +53,7 @@ export default function SlotSheet({ open, onOpenChange, dealVariantId, slot, cho
     const counts = new Map<string, number>();
     for (const c of choices) counts.set(c.variantName, (counts.get(c.variantName) ?? 0) + 1);
     return [...counts.entries()]
-      .filter(([name]) => name !== "Regular")
+      .filter(([name]) => !isDefaultSize(name))
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8)
       .map(([name]) => name);
@@ -118,7 +118,7 @@ export default function SlotSheet({ open, onOpenChange, dealVariantId, slot, cho
         toast.error(result.error);
         return;
       }
-      toast.success(`Slot “${label.trim()}” ${slot ? "saved" : "added"}`);
+      toast.success(`Slot ${capsName(label)} ${slot ? "saved" : "added"}`);
       onOpenChange(false);
     });
   };
@@ -189,7 +189,7 @@ export default function SlotSheet({ open, onOpenChange, dealVariantId, slot, cho
             label="Slot name (printed on the bill)"
             placeholder="e.g. Medium Pizza"
             autoComplete="off"
-            autoCapitalize="words"
+            caps
             value={label}
             onChange={(e) => {
               setLabel(e.target.value);
@@ -231,7 +231,7 @@ export default function SlotSheet({ open, onOpenChange, dealVariantId, slot, cho
                         onChange={() => toggle(o.variant.id)}
                       />
                       <span className="min-w-0 flex-1 truncate">
-                        {o.variant.name === "Regular" ? o.variant.item.name : `${o.variant.item.name} · ${o.variant.name}`}
+                        {isDefaultSize(o.variant.name) ? o.variant.item.name : `${o.variant.item.name} · ${o.variant.name}`}
                         <span className="text-muted"> · {o.variant.item.isActive ? "size hidden" : "item hidden"}</span>
                       </span>
                     </label>
@@ -282,7 +282,7 @@ export default function SlotSheet({ open, onOpenChange, dealVariantId, slot, cho
                           />
                           <span className="min-w-0 flex-1 truncate">
                             {c.itemName}
-                            {c.variantName !== "Regular" && (
+                            {!isDefaultSize(c.variantName) && (
                               <span className="text-muted"> · {c.variantName}</span>
                             )}
                           </span>

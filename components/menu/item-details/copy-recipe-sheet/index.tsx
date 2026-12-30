@@ -10,6 +10,7 @@ import Loader from "@/components/common/Loader";
 import type { RecipeSource, VariantFull } from "@/server/menu/queries";
 import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
+import { isDefaultSize } from "@/utils/helper";
 
 interface CopyRecipeSheetProps {
   open: boolean;
@@ -53,7 +54,7 @@ export default function CopyRecipeSheet({ open, onOpenChange, target, targetItem
       open={open}
       onOpenChange={onOpenChange}
       title="Copy a recipe"
-      description={target ? `Into ${target.name === "Regular" ? "this item" : target.name}. Amounts can be changed afterwards.` : undefined}
+      description={target ? `Into ${isDefaultSize(target.name) ? "this item" : target.name}. Amounts can be changed afterwards.` : undefined}
     >
       <div className="space-y-3">
         <Input
@@ -81,7 +82,7 @@ export default function CopyRecipeSheet({ open, onOpenChange, target, targetItem
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">
                     {s.itemName}
-                    {s.variantName !== "Regular" && <span className="text-muted"> · {s.variantName}</span>}
+                    {!isDefaultSize(s.variantName) && <span className="text-muted"> · {s.variantName}</span>}
                   </span>
                   <span className="block text-xs text-muted">
                     {s.lines} ingredient{s.lines === 1 ? "" : "s"}

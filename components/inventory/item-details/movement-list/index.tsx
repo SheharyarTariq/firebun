@@ -29,7 +29,8 @@ const MOVEMENT_META: Record<StockMovementType, { label: string; icon: LucideIcon
   purchase: { label: "Purchase", icon: PackagePlus },
   purchase_void: { label: "Purchase voided", icon: Undo2 },
   sale: { label: "Sold", icon: ShoppingBag },
-  sale_reversal: { label: "Order cancelled", icon: RotateCcw },
+  // Written when an order is edited as well as cancelled; its note says which.
+  sale_reversal: { label: "Returned to stock", icon: RotateCcw },
   adjustment: { label: "Stock count", icon: ClipboardCheck },
   wastage: { label: "Wastage", icon: Trash2 },
 };

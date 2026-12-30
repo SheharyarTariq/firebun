@@ -10,19 +10,25 @@ import Card from "@/components/common/Card";
 import type { RecipeLine, VariantFull } from "@/server/menu/queries";
 import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
-import { formatMoney, formatQty } from "@/utils/helper";
+import { formatMoney, formatQty, isDefaultSize } from "@/utils/helper";
 import { estimateCost, marginPct } from "../../format";
 import RemoveIngredientSheet from "../remove-ingredient-sheet";
 
 interface VariantCardProps {
   variant: VariantFull;
   isDeal: boolean;
-  /** The item has only this size, so "Regular" is just "the price". */
+  /** The item has only the default size, so that size is just "the price". */
   sole?: boolean;
   /** Other sizes of the same item that already have a recipe (for "copy from"). */
   otherVariants: VariantFull[];
   /** Whether any other item on the menu has a recipe worth copying. */
   canCopyFromOtherItem?: boolean;
+  /**
+   * The first size still missing a recipe. Only it gets the yellow button and the full warning:
+   * a four-size pizza used to show four yellow buttons and four warnings, which breaks "yellow
+   * is the one main action" and reads as four problems rather than one to-do.
+   */
+  leadsMissing?: boolean;
   onEdit: () => void;
   onAddIngredient: () => void;
   onEditIngredient: (line: RecipeLine) => void;
@@ -35,6 +41,7 @@ export default function VariantCard({
   sole = false,
   otherVariants,
   canCopyFromOtherItem = false,
+  leadsMissing = true,
   onEdit,
   onAddIngredient,
   onEditIngredient,
@@ -57,7 +64,7 @@ export default function VariantCard({
     });
   };
 
-  const heading = isDeal ? "Deal price" : sole && variant.name === "Regular" ? "Price" : variant.name;
+  const heading = isDeal ? "Deal price" : sole && isDefaultSize(variant.name) ? "Price" : variant.name;
 
   return (
     <Card className={cn("space-y-3", !variant.isActive && "opacity-60")}>
@@ -72,7 +79,7 @@ export default function VariantCard({
               isDeal ? (
                 "No extra ingredients (packaging etc.)"
               ) : (
-                <span className="text-warning">No recipe — sales won’t deduct stock</span>
+                <span className="text-warning">{leadsMissing ? "No recipe — sales won’t deduct stock" : "No recipe yet"}</span>
               )
             ) : estimate.cost !== null ? (
               <>
@@ -131,7 +138,7 @@ export default function VariantCard({
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant={variant.recipes.length === 0 && !isDeal ? "primary" : "outline"} startIcon={<Plus className="h-4 w-4" />} onClick={onAddIngredient}>
+        <Button size="sm" variant={variant.recipes.length === 0 && !isDeal && leadsMissing ? "primary" : "outline"} startIcon={<Plus className="h-4 w-4" />} onClick={onAddIngredient}>
           {isDeal ? "Add extra ingredient" : variant.recipes.length === 0 ? "Add recipe" : "Add ingredient"}
         </Button>
         {variant.recipes.length === 0 &&

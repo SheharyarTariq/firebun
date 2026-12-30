@@ -170,6 +170,7 @@ export default function MenuItemDetails({ details }: MenuItemDetailsProps) {
                   (v) => v.id !== variant.id && v.recipes.length > 0
                 )}
                 canCopyFromOtherItem={recipeSources.some((s) => s.itemId !== item.id)}
+                leadsMissing={item.variants.find((v) => v.recipes.length === 0)?.id === variant.id}
                 onEdit={() => openSheet({ type: "variant", variant })}
                 onAddIngredient={() => openSheet({ type: "ingredient", variant })}
                 onEditIngredient={(line) => openSheet({ type: "ingredient", variant, line })}

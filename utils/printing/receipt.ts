@@ -4,7 +4,7 @@
  */
 import ReceiptPrinterEncoder from "@point-of-sale/receipt-printer-encoder";
 import { format } from "date-fns";
-import { formatMoney, formatOrderNumber, toShopTime } from "@/utils/helper";
+import { formatMoney, formatOrderNumber, isDefaultSize, toShopTime } from "@/utils/helper";
 
 export type ReceiptCopy = "customer" | "kitchen";
 
@@ -79,7 +79,7 @@ const ORDER_TYPE_LABELS = { takeaway: "Takeaway", dine_in: "Dine-in", delivery: 
 const PAYMENT_LABELS = { cash: "Cash", online: "Online" } as const;
 
 function lineLabel(name: string, variant: string): string {
-  return variant === "Regular" ? name : `${name} (${variant})`;
+  return isDefaultSize(variant) ? name : `${name} (${variant})`;
 }
 
 /** Generic 58 mm printers only know code page 437; map the app's typography to ASCII. */
@@ -183,11 +183,11 @@ export function sampleReceiptModel(settings: ReceiptSettingsInput, copy: Receipt
       note: null,
       createdByUser: { name: "Test print" },
       items: [
-        { id: 1, parentOrderItemId: null, nameSnapshot: "Zinger Burger", variantNameSnapshot: "Regular", quantity: 2, lineTotal: 700, note: "extra spicy" },
-        { id: 2, parentOrderItemId: null, nameSnapshot: "Deal 1", variantNameSnapshot: "Regular", quantity: 1, lineTotal: 580, note: null },
-        { id: 3, parentOrderItemId: 2, nameSnapshot: "Zinger Burger", variantNameSnapshot: "Regular", quantity: 1, lineTotal: 0, note: null },
-        { id: 4, parentOrderItemId: 2, nameSnapshot: "Fries", variantNameSnapshot: "S", quantity: 1, lineTotal: 0, note: null },
-        { id: 5, parentOrderItemId: 2, nameSnapshot: "Coca-Cola", variantNameSnapshot: "Regular", quantity: 1, lineTotal: 0, note: null },
+        { id: 1, parentOrderItemId: null, nameSnapshot: "ZINGER BURGER", variantNameSnapshot: "REGULAR", quantity: 2, lineTotal: 700, note: "extra spicy" },
+        { id: 2, parentOrderItemId: null, nameSnapshot: "DEAL 1", variantNameSnapshot: "REGULAR", quantity: 1, lineTotal: 580, note: null },
+        { id: 3, parentOrderItemId: 2, nameSnapshot: "ZINGER BURGER", variantNameSnapshot: "REGULAR", quantity: 1, lineTotal: 0, note: null },
+        { id: 4, parentOrderItemId: 2, nameSnapshot: "FRIES", variantNameSnapshot: "S", quantity: 1, lineTotal: 0, note: null },
+        { id: 5, parentOrderItemId: 2, nameSnapshot: "COCA-COLA", variantNameSnapshot: "REGULAR", quantity: 1, lineTotal: 0, note: null },
       ],
     },
     settings,

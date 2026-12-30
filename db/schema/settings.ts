@@ -8,13 +8,16 @@ import {
   text,
 } from "drizzle-orm/pg-core";
 import { money, updatedAt } from "./_columns";
+import { shops } from "./shops";
 import { users } from "./users";
 
-/** Single-row table (id is always 1). */
+/** One row per shop, keyed by the shop itself; created with the shop (`createShop`). */
 export const settings = pgTable(
   "settings",
   {
-    id: integer().primaryKey(),
+    shopId: integer()
+      .primaryKey()
+      .references(() => shops.id, { onDelete: "restrict" }),
     shopName: text().notNull().default("Fire Bun"),
     phone: text(),
     phone2: text(),
@@ -38,7 +41,6 @@ export const settings = pgTable(
     updatedBy: integer().references(() => users.id),
   },
   (t) => [
-    check("settings_singleton_check", sql`${t.id} = 1`),
     check(
       "settings_cutoff_check",
       sql`${t.businessDayCutoffHour} between 0 and 12`

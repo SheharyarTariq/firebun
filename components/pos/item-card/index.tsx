@@ -64,8 +64,17 @@ export default function ItemCard({ item, inCart, inCartByVariant, onTap, onDecre
       />
 
       <div className="pointer-events-none relative flex min-w-0 flex-1 flex-col p-2.5 text-left">
-        <div className={cn("flex items-start justify-between gap-2", quickAddable && "pr-9")}>
-          <span className="line-clamp-2 text-heading">{item.name}</span>
+        {/*
+          * Only the first line steps aside for the "…" button: a float the text wraps around,
+          * rather than padding on every line. With names in capitals, padding the whole block
+          * cut 16 of 74 names short — three "ZINGER CHEESE…" cards that were a burger, a
+          * shawarma and a roll. Three lines fit the longest names on a 360px phone.
+          */}
+        <div className="flex items-start justify-between gap-2">
+          <span className="line-clamp-3 text-heading">
+            {quickAddable && <span aria-hidden="true" className="float-right h-[1.375rem] w-7" />}
+            {item.name}
+          </span>
           {isDeal && <Badge variant="brand">Deal</Badge>}
         </div>
 
@@ -96,11 +105,15 @@ export default function ItemCard({ item, inCart, inCartByVariant, onTap, onDecre
           * land mid-card reads as a hole — which is why the grid used to opt out of stretching
           * altogether. Don't put `items-start` back on the grid to "fix" that.
           */}
-        <div className="mt-0.5 flex min-w-0 flex-1 items-start">
+        <div className="mt-0.5 flex min-w-0 flex-1 flex-col items-start">
           <span className={cn("min-w-0 truncate text-body money", isDeal && "text-brand")}>
             {hasSizes && !sized && <span className="font-normal text-muted">from </span>}
             {formatMoney(sized ? picked.price : min)}
           </span>
+          {/* "DEAL 1"…"DEAL 8" say nothing on their own; what is inside is what the customer asks for. */}
+          {isDeal && item.description && (
+            <span className="mt-1 line-clamp-2 text-label text-ink-muted">{item.description}</span>
+          )}
         </div>
 
         {/* Fixed height with or without the stepper so the grid does not jump on the first tap. */}

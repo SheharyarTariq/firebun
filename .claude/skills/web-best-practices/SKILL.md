@@ -84,7 +84,7 @@ container hard-coded `max-w-lg`. On a 1920px monitor that left 82% of the window
 | Component | Import | Notes |
 |---|---|---|
 | `Button` | `@/components/common/Button` | `variant`: primary · secondary · outline · ghost · danger; `size`: sm · md · lg; `isLoading`, `startIcon` |
-| `Input`, `Textarea` | `…/Input`, `…/Textarea` | `label`, `error`, `hint`, `startIcon`, `endIcon` |
+| `Input`, `Textarea` | `…/Input`, `…/Textarea` | `label`, `error`, `hint`, `startIcon`, `endIcon`, `action`, `caps` (names of things: shown in capitals, keyboard in caps — the server stores them via `capsName`) |
 | `Select` | `…/Select` | native select, `options: { value, label }[]`, `placeholder` |
 | `NumberStepper` | `…/NumberStepper` | −/+ quantity, `min`/`max`/`step` |
 | `BottomSheet` | `…/BottomSheet` | `open`, `onOpenChange`, `title`, `description`, `footer` |
@@ -148,7 +148,7 @@ const handleSubmit = async () => {
   Server Action. Keep client components small and leaf-level; pass data in, actions out.
 - Never pass functions/components from Server to Client Components (only serialisable props).
   `EmptyState`'s `icon` is fine because `EmptyState` itself is a Server Component.
-- Auth guards (`verifySession`, `getCurrentUser`, `requireAdmin`) run in pages and actions, not in
+- Auth guards (`requireShopUser`, `requireShopAdmin`, `requireSuperAdmin`) run in pages and actions, not in
   client code. Role-based UI (hide admin buttons) is a convenience, not security.
 - Loading states use `<Loader />`; feedback uses `react-hot-toast` (`toast.success/error`).
 - Icons come from `lucide-react` only.

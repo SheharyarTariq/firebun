@@ -3,10 +3,13 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   pgTable,
   text,
+  unique,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import {
   createdAt,
@@ -17,6 +20,7 @@ import {
   unitCost,
   updatedAt,
 } from "./_columns";
+import { shopRef } from "./shops";
 import { users } from "./users";
 
 export const BASE_UNITS = ["g", "ml", "pcs"] as const;
@@ -28,6 +32,7 @@ export const inventoryItems = pgTable(
   "inventory_items",
   {
     id: id(),
+    shopId: shopRef(),
     name: text().notNull(),
     /** Unit every quantity is stored in. Immutable once the item has movements. */
     baseUnit: text({ enum: BASE_UNITS }).notNull(),
@@ -48,7 +53,11 @@ export const inventoryItems = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    index("inventory_items_active_name_idx").on(t.isActive, t.name),
+    /** Target of the two-column foreign keys from purchases, movements and recipes. */
+    unique("inventory_items_shop_id_id_key").on(t.shopId, t.id),
+    index("inventory_items_active_name_idx").on(t.shopId, t.isActive, t.name),
+    /** One item per name in a shop. Names are stored in capitals (`capsName`), so this is case-blind. */
+    uniqueIndex("inventory_items_shop_name_idx").on(t.shopId, t.name),
     check("inventory_items_base_unit_check", sql`${t.baseUnit} in ('g', 'ml', 'pcs')`),
     check(
       "inventory_items_display_unit_check",
@@ -66,9 +75,8 @@ export const inventoryPurchases = pgTable(
   "inventory_purchases",
   {
     id: id(),
-    inventoryItemId: integer()
-      .notNull()
-      .references(() => inventoryItems.id, { onDelete: "restrict" }),
+    shopId: shopRef(),
+    inventoryItemId: integer().notNull(),
     /** What the owner typed: 5 kg, or 2 packs */
     enteredQty: quantity().notNull(),
     enteredUnit: text({ enum: ENTRY_UNITS }).notNull(),
@@ -92,7 +100,12 @@ export const inventoryPurchases = pgTable(
     voidReason: text(),
   },
   (t) => [
-    index("inventory_purchases_date_idx").on(t.purchaseDate),
+    foreignKey({
+      name: "inventory_purchases_item_fk",
+      columns: [t.shopId, t.inventoryItemId],
+      foreignColumns: [inventoryItems.shopId, inventoryItems.id],
+    }).onDelete("restrict"),
+    index("inventory_purchases_date_idx").on(t.shopId, t.purchaseDate),
     index("inventory_purchases_item_time_idx").on(t.inventoryItemId, t.purchasedAt),
     check("inventory_purchases_qty_check", sql`${t.quantityBase} > 0`),
     check("inventory_purchases_cost_check", sql`${t.totalCost} >= 0`),
@@ -117,9 +130,8 @@ export const stockMovements = pgTable(
   "stock_movements",
   {
     id: id(),
-    inventoryItemId: integer()
-      .notNull()
-      .references(() => inventoryItems.id, { onDelete: "restrict" }),
+    shopId: shopRef(),
+    inventoryItemId: integer().notNull(),
     type: text({ enum: STOCK_MOVEMENT_TYPES }).notNull(),
     /** Signed: purchases positive, sales negative. */
     quantityDelta: quantity().notNull(),
@@ -134,6 +146,11 @@ export const stockMovements = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    foreignKey({
+      name: "stock_movements_item_fk",
+      columns: [t.shopId, t.inventoryItemId],
+      foreignColumns: [inventoryItems.shopId, inventoryItems.id],
+    }).onDelete("restrict"),
     index("stock_movements_item_time_idx").on(t.inventoryItemId, t.createdAt),
     index("stock_movements_reference_idx").on(t.referenceType, t.referenceId),
     index("stock_movements_type_time_idx").on(t.type, t.createdAt),

@@ -7,6 +7,7 @@ import {
   type OrderExportRow,
   type PurchaseExportRow,
 } from "@/server/finance/queries";
+import type { ShopId } from "@/server/auth/shop";
 import type { DateRange } from "@/utils/helper";
 
 export type FinanceDataset = "orders" | "purchases" | "expenses";
@@ -66,14 +67,18 @@ const EXPENSE_COLUMNS: Record<string, (e: ExpenseExportRow) => unknown> = {
 };
 
 /** The whole period as CSV — the same rows the matching Finance tab pages through. */
-export async function buildFinanceCsv(type: FinanceDataset, range: DateRange): Promise<string> {
+export async function buildFinanceCsv(
+  shopId: ShopId,
+  type: FinanceDataset,
+  range: DateRange
+): Promise<string> {
   switch (type) {
     case "orders":
-      return toCsv(await exportOrders(range), ORDER_COLUMNS);
+      return toCsv(await exportOrders(shopId, range), ORDER_COLUMNS);
     case "purchases":
-      return toCsv(await exportPurchases(range), PURCHASE_COLUMNS);
+      return toCsv(await exportPurchases(shopId, range), PURCHASE_COLUMNS);
     case "expenses":
-      return toCsv(await exportExpenses(range), EXPENSE_COLUMNS);
+      return toCsv(await exportExpenses(shopId, range), EXPENSE_COLUMNS);
   }
 }
 

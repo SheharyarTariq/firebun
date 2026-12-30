@@ -11,7 +11,7 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import type { UserRole } from "@/db/schema/users";
+import type { ShopRole } from "@/db/schema/users";
 import { cn } from "@/utils/cn";
 import { routes } from "@/utils/routes";
 
@@ -43,7 +43,7 @@ const BADGE_TONE: Record<NavBadge["tone"], string> = {
 };
 
 interface BottomNavProps {
-  role: UserRole;
+  role: ShopRole;
   /** Staff only see the Expenses tab when the admin lets them add expenses. */
   showExpenses: boolean;
   /** Small counters shown on a tab, keyed by href. */

@@ -1,12 +1,12 @@
 import * as yup from "yup";
 import { passwordRule } from "@/components/auth/schema";
-import type { UserRole } from "@/db/schema/users";
+import type { ShopRole } from "@/db/schema/users";
 
 export interface CreateUserFormInput {
   name: string;
   email: string;
   password: string;
-  role: UserRole;
+  role: ShopRole;
 }
 
 export const createUserSchema = yup.object({

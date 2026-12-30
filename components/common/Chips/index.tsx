@@ -70,12 +70,22 @@ export default function Chips<T extends string>({
    * Keep the selected chip in view. Without this a selection near the end of a long row — the
    * period pickers run to seven presets — stays off-screen after the page re-renders, so the
    * screen looks like it ignored the tap.
+   *
+   * Only the row scrolls, sideways. `scrollIntoView` also moves every scrolling ancestor, so
+   * each sized card on the counter dragged the page down to itself as it mounted (the counter
+   * opened ~5,600px down, at the last pizza) and the Payment chips scrolled the cart sheet past
+   * its first lines.
    */
   useEffect(() => {
     if (wrap) return;
-    groupRef.current
-      ?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
-      ?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    const group = groupRef.current;
+    const chip = group?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]');
+    if (!group || !chip) return;
+    const row = group.getBoundingClientRect();
+    const box = chip.getBoundingClientRect();
+    const inset = 16; // the row's own px-4, so the chip clears the edge fade
+    if (box.left < row.left + inset) group.scrollLeft -= row.left + inset - box.left;
+    else if (box.right > row.right - inset) group.scrollLeft += box.right - (row.right - inset);
   }, [value, wrap]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {

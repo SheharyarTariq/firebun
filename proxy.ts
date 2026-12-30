@@ -13,7 +13,7 @@ const PUBLIC_PREFIXES = ["/auth", "/offline"];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const isPublic = PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  const isPublic = PUBLIC_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   const session = token ? await verifySessionToken(token) : null;
@@ -24,8 +24,9 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (session && pathname === routes.ui.signIn) {
-    return NextResponse.redirect(new URL(routes.ui.pos, request.nextUrl));
+  // Each role has its own home: the super admin's is the platform, everyone else's the counter.
+  if (session && (pathname === routes.ui.signIn || pathname === routes.ui.indexRoute)) {
+    return NextResponse.redirect(new URL(routes.ui.homeFor(session.role), request.nextUrl));
   }
 
   return NextResponse.next();

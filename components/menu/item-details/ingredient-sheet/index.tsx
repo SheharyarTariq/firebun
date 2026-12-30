@@ -12,16 +12,7 @@ import Select from "@/components/common/Select";
 import type { InventoryChoice, RecipeLine, VariantFull } from "@/server/menu/queries";
 import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
-import {
-  entryQtyToBase,
-  entryUnitOptions,
-  formatCostPerUnit,
-  formatMoney,
-  formatQty,
-  fromBaseQty,
-  parseNumberInput,
-  type EntryUnit,
-} from "@/utils/helper";
+import { entryQtyToBase, type EntryUnit, entryUnitOptions, formatCostPerUnit, formatMoney, formatQty, fromBaseQty, isDefaultSize, parseNumberInput } from "@/utils/helper";
 import { validateAndSetErrors } from "@/utils/validation";
 import { recipeLineSchema } from "../../schema";
 import RemoveIngredientSheet from "../remove-ingredient-sheet";
@@ -118,7 +109,7 @@ export default function IngredientSheet({
     });
   };
 
-  const sizeLabel = variant ? (variant.name === "Regular" ? itemName : `${itemName} · ${variant.name}`) : itemName;
+  const sizeLabel = variant ? (isDefaultSize(variant.name) ? itemName : `${itemName} · ${variant.name}`) : itemName;
   const title = line ? `Edit ${line.inventoryItem.name}` : selected ? `How much ${selected.name}?` : "Add ingredient";
 
   const footer = selected ? (

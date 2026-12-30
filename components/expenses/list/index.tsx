@@ -56,7 +56,8 @@ export default function ExpensesList({ rows, total, categories, today, canAdd, c
         <section key={date} className="space-y-2">
           <SectionHeading className="flex items-center justify-between px-1">
             <span>{formatBusinessDate(date)}</span>
-            <span className="tabular-nums">{formatMoney(items.reduce((n, e) => n + e.amount, 0))}</span>
+            {/* SectionHeading is upper case; money keeps its "Rs" rather than reading "RS". */}
+            <span className="normal-case tabular-nums">{formatMoney(items.reduce((n, e) => n + e.amount, 0))}</span>
           </SectionHeading>
           <Card className="divide-y divide-border p-0">
             {items.map((expense) => (

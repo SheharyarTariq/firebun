@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import MenuItemDetails from "@/components/menu/item-details";
+import { requireShopAdmin } from "@/server/auth/dal";
 import { getMenuItemDetails } from "@/server/menu/queries";
 
 interface PageProps {
@@ -14,7 +15,9 @@ function parseId(raw: string): number | null {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const id = parseId((await params)["item-id"]);
-  const details = id ? await getMenuItemDetails(id) : null;
+  if (!id) return { title: "Menu" };
+  const { shopId } = await requireShopAdmin();
+  const details = await getMenuItemDetails(shopId, id);
   return { title: details ? details.item.name : "Menu" };
 }
 
@@ -22,7 +25,8 @@ export default async function MenuItemPage({ params }: PageProps) {
   const id = parseId((await params)["item-id"]);
   if (!id) notFound();
 
-  const details = await getMenuItemDetails(id);
+  const { shopId } = await requireShopAdmin();
+  const details = await getMenuItemDetails(shopId, id);
   if (!details) notFound();
 
   return <MenuItemDetails details={details} />;

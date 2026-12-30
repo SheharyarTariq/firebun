@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import UnpaidOrders from "@/components/orders/unpaid";
-import { getCurrentUser } from "@/server/auth/dal";
+import { requireShopUser } from "@/server/auth/dal";
 import { getUnpaidSummary, listUnpaidOrders } from "@/server/orders/queries";
 import { getTodayBusinessDate } from "@/server/settings/queries";
 
@@ -11,11 +11,11 @@ export const metadata: Metadata = { title: "Unpaid" };
  * the orders screen only ever shows one day, so this is where an old tab is actually found.
  */
 export default async function UnpaidOrdersPage() {
+  const { shopId } = await requireShopUser();
   const [rows, summary, today] = await Promise.all([
-    listUnpaidOrders(),
-    getUnpaidSummary(),
-    getTodayBusinessDate(),
-    getCurrentUser(),
+    listUnpaidOrders(shopId),
+    getUnpaidSummary(shopId),
+    getTodayBusinessDate(shopId),
   ]);
 
   return <UnpaidOrders rows={rows} total={summary.amount} todayBusinessDate={today} />;

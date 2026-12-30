@@ -346,8 +346,34 @@ export function slugify(text: string): string {
 }
 
 /**
- * Tidies a name typed at the counter: "dawan mighty" → "Dawan Mighty". Every service
- * runs a saved name through this, so lists stay consistent however it was typed.
+ * The one spelling of a thing's name: "nuggets", "Nuggets" and " NUGGETS " are all
+ * "NUGGETS". Everything the shop sells, stocks or spends on — menu categories, items, deals,
+ * sizes, deal slots, inventory items, suppliers, expense categories — is saved through this,
+ * so the same word typed in another case is the same name, and the duplicate checks (and the
+ * unique indexes behind them) catch it. Inner runs of spaces collapse to one for the same
+ * reason. People's names go through `titleCaseName` instead.
+ */
+export function capsName(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+/**
+ * The size a single-price item (or a deal) has when it has only one. Bills, the cart and the
+ * menu screens leave it out: "ZINGER BURGER", not "ZINGER BURGER · REGULAR".
+ */
+export const DEFAULT_SIZE = "REGULAR";
+
+/**
+ * Whether a size is the default one. Case-blind on purpose: orders placed before names went
+ * to capitals carry "Regular" in their snapshot, and their bills must still leave it out.
+ */
+export function isDefaultSize(name: string): boolean {
+  return name.trim().toUpperCase() === DEFAULT_SIZE;
+}
+
+/**
+ * Tidies a person's name typed at the counter: "dawan mighty" → "Dawan Mighty". Customer and
+ * staff names go through this; names of things use `capsName`.
  *
  * It only ever uppercases, never the other way round, so "COKE" and "7up 1 L" survive
  * untouched. An apostrophe is not a word break, so "young's" becomes "Young's".

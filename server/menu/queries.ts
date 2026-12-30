@@ -12,10 +12,18 @@ import {
   orderItems,
   recipes,
 } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
+
+/**
+ * Every query here starts from a shop-filtered table. Rows joined to it through their
+ * parent (a category's items, an item's sizes, a size's recipe) are in the same shop by
+ * construction: each of those links is a two-column `(shop_id, id)` foreign key.
+ */
 
 /** Whole menu for the admin list: categories → items → variants (+ recipe/slot counts). */
-export async function listMenu() {
+export async function listMenu(shopId: ShopId) {
   return getDb().query.menuCategories.findMany({
+    where: eq(menuCategories.shopId, shopId),
     orderBy: [asc(menuCategories.sortOrder), asc(menuCategories.name)],
     with: {
       items: {
@@ -37,15 +45,16 @@ export async function listMenu() {
 export type MenuCategoryWithItems = Awaited<ReturnType<typeof listMenu>>[number];
 export type MenuListItem = MenuCategoryWithItems["items"][number];
 
-export async function listCategories() {
+export async function listCategories(shopId: ShopId) {
   return getDb()
     .select()
     .from(menuCategories)
+    .where(eq(menuCategories.shopId, shopId))
     .orderBy(asc(menuCategories.sortOrder), asc(menuCategories.name));
 }
 
 /** Active inventory items, minimal shape for the recipe editor. */
-export async function listInventoryForRecipes() {
+export async function listInventoryForRecipes(shopId: ShopId) {
   return getDb()
     .select({
       id: inventoryItems.id,
@@ -61,13 +70,13 @@ export async function listInventoryForRecipes() {
     })
     .from(inventoryItems)
     .leftJoin(recipes, eq(recipes.inventoryItemId, inventoryItems.id))
-    .where(eq(inventoryItems.isActive, true))
+    .where(and(eq(inventoryItems.shopId, shopId), eq(inventoryItems.isActive, true)))
     .groupBy(inventoryItems.id)
     .orderBy(asc(inventoryItems.name));
 }
 
 /** Sizes that already have a recipe, for "copy from another item" (single items only). */
-export async function listRecipeSources() {
+export async function listRecipeSources(shopId: ShopId) {
   return getDb()
     .select({
       variantId: menuItemVariants.id,
@@ -79,7 +88,7 @@ export async function listRecipeSources() {
     .from(recipes)
     .innerJoin(menuItemVariants, eq(menuItemVariants.id, recipes.variantId))
     .innerJoin(menuItems, eq(menuItems.id, menuItemVariants.menuItemId))
-    .where(eq(menuItems.kind, "single"))
+    .where(and(eq(menuItems.shopId, shopId), eq(menuItems.kind, "single")))
     .groupBy(menuItemVariants.id, menuItemVariants.name, menuItems.id, menuItems.name)
     .orderBy(asc(menuItems.name), asc(menuItemVariants.sortOrder));
 }
@@ -87,12 +96,13 @@ export async function listRecipeSources() {
 export type RecipeSource = Awaited<ReturnType<typeof listRecipeSources>>[number];
 
 /** Active single items with no recipe on any active size — the Menu tab badge. */
-export async function countItemsWithoutRecipe(): Promise<number> {
+export async function countItemsWithoutRecipe(shopId: ShopId): Promise<number> {
   const [row] = await getDb()
     .select({ n: count() })
     .from(menuItems)
     .where(
       and(
+        eq(menuItems.shopId, shopId),
         eq(menuItems.isActive, true),
         eq(menuItems.kind, "single"),
         sql`not exists (select 1 from ${recipes} r join ${menuItemVariants} v on v.id = r.variant_id where v.menu_item_id = ${menuItems.id} and v.is_active = true)`
@@ -104,7 +114,7 @@ export async function countItemsWithoutRecipe(): Promise<number> {
 export type InventoryChoice = Awaited<ReturnType<typeof listInventoryForRecipes>>[number];
 
 /** Every active size of every active single item — what a deal slot can offer. */
-export async function listVariantChoices() {
+export async function listVariantChoices(shopId: ShopId) {
   return getDb()
     .select({
       variantId: menuItemVariants.id,
@@ -120,6 +130,7 @@ export async function listVariantChoices() {
     .innerJoin(menuCategories, eq(menuCategories.id, menuItems.categoryId))
     .where(
       and(
+        eq(menuItems.shopId, shopId),
         eq(menuItemVariants.isActive, true),
         eq(menuItems.isActive, true),
         eq(menuItems.kind, "single")
@@ -136,10 +147,10 @@ export async function listVariantChoices() {
 export type VariantChoice = Awaited<ReturnType<typeof listVariantChoices>>[number];
 
 /** Memoised per request: generateMetadata and the page both call it. */
-export const getMenuItemDetails = cache(async (id: number) => {
+export const getMenuItemDetails = cache(async (shopId: ShopId, id: number) => {
   const db = getDb();
   const item = await db.query.menuItems.findFirst({
-    where: eq(menuItems.id, id),
+    where: and(eq(menuItems.id, id), eq(menuItems.shopId, shopId)),
     with: {
       category: true,
       variants: {
@@ -185,18 +196,23 @@ export const getMenuItemDetails = cache(async (id: number) => {
   const variantIds = item.variants.map((v) => v.id);
   const [categories, inventory, variantChoices, recipeSources, [soldRow], soldByVariant, dealRows] =
     await Promise.all([
-      listCategories(),
-      listInventoryForRecipes(),
-      item.kind === "deal" ? listVariantChoices() : Promise.resolve([] as VariantChoice[]),
-      item.kind === "single" ? listRecipeSources() : Promise.resolve([] as RecipeSource[]),
-      db.select({ n: count() }).from(orderItems).where(eq(orderItems.menuItemId, id)),
+      listCategories(shopId),
+      listInventoryForRecipes(shopId),
+      item.kind === "deal" ? listVariantChoices(shopId) : Promise.resolve([] as VariantChoice[]),
+      item.kind === "single" ? listRecipeSources(shopId) : Promise.resolve([] as RecipeSource[]),
+      // Order lines link to the menu with single-column SET NULL keys, which no composite key
+      // guards, so these counts name the shop themselves.
+      db
+        .select({ n: count() })
+        .from(orderItems)
+        .where(and(eq(orderItems.shopId, shopId), eq(orderItems.menuItemId, id))),
       // Per size as well as per item: deleting one size is blocked by that size's own history,
       // not the item's, so the sheet has to know which of them was actually sold.
       variantIds.length > 0
         ? db
             .select({ variantId: orderItems.variantId, n: count() })
             .from(orderItems)
-            .where(inArray(orderItems.variantId, variantIds))
+            .where(and(eq(orderItems.shopId, shopId), inArray(orderItems.variantId, variantIds)))
             .groupBy(orderItems.variantId)
         : Promise.resolve([] as { variantId: number; n: number }[]),
       // Named, so a blocked delete can point at the deals rather than just counting them.

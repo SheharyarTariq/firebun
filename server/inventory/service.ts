@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { getDb, type DbOrTx } from "@/db";
 import {
   inventoryItems,
@@ -9,12 +9,13 @@ import {
   type InventoryItem,
   type StockMovementType,
 } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
 import { ServiceError } from "@/server/errors";
 import {
+  capsName,
   entryQtyToBase,
   isUnitCompatible,
   roundMoney,
-  titleCaseName,
   toIsoDate,
   type BaseUnit,
   type DisplayUnit,
@@ -36,11 +37,12 @@ function nextAvgCost(
   return round6((oldQty * oldAvg + qty * cost) / (oldQty + qty));
 }
 
-async function lockItem(tx: DbOrTx, id: number): Promise<InventoryItem> {
+/** The shop's item, locked; another shop's id is "not found". */
+async function lockItem(tx: DbOrTx, shopId: ShopId, id: number): Promise<InventoryItem> {
   const [item] = await tx
     .select()
     .from(inventoryItems)
-    .where(eq(inventoryItems.id, id))
+    .where(and(eq(inventoryItems.id, id), eq(inventoryItems.shopId, shopId)))
     .for("update");
   if (!item) throw new ServiceError("Inventory item not found.");
   return item;
@@ -66,6 +68,7 @@ function toBase(item: InventoryItem, qty: number, unit: EntryUnit, field: string
 // ---------------------------------------------------------------------------
 
 export interface MovementInput {
+  shopId: ShopId;
   itemId: number;
   type: StockMovementType;
   /** Signed quantity in base units. */
@@ -95,7 +98,7 @@ export async function applyMovement(
     throw new ServiceError("Quantity must not be zero.");
   }
 
-  const item = await lockItem(tx, input.itemId);
+  const item = await lockItem(tx, input.shopId, input.itemId);
   const unitCost = input.unitCost === "current" ? item.avgCost : (input.unitCost ?? null);
 
   const affectsAverage =
@@ -107,6 +110,7 @@ export async function applyMovement(
   const [movement] = await tx
     .insert(stockMovements)
     .values({
+      shopId: item.shopId,
       inventoryItemId: item.id,
       type: input.type,
       quantityDelta: delta,
@@ -135,8 +139,12 @@ export async function applyMovement(
  * Rebuilds current_qty and avg_cost from the ledger. Voided purchases and their void
  * rows are skipped as a pair (they net to zero and must not influence the average).
  */
-export async function recomputeItem(tx: DbOrTx, itemId: number): Promise<InventoryItem> {
-  await lockItem(tx, itemId);
+export async function recomputeItem(
+  tx: DbOrTx,
+  shopId: ShopId,
+  itemId: number
+): Promise<InventoryItem> {
+  await lockItem(tx, shopId, itemId);
 
   const [movements, voidedRows] = await Promise.all([
     tx
@@ -202,7 +210,7 @@ function normaliseItem(input: ItemInput) {
       ? null
       : round3(input.packSize);
   return {
-    name: titleCaseName(input.name),
+    name: capsName(input.name),
     baseUnit: input.baseUnit,
     displayUnit: input.displayUnit,
     lowStockThreshold:
@@ -215,25 +223,65 @@ function normaliseItem(input: ItemInput) {
 }
 
 /** Bulk edit of low-stock limits (base units); items not listed are left alone. */
-export async function setLowStockLimits(limits: { id: number; lowStockThreshold: number | null }[]): Promise<void> {
+export async function setLowStockLimits(
+  shopId: ShopId,
+  limits: { id: number; lowStockThreshold: number | null }[]
+): Promise<void> {
   await getDb().transaction(async (tx) => {
     for (const { id, lowStockThreshold } of limits) {
       await tx
         .update(inventoryItems)
         .set({ lowStockThreshold: lowStockThreshold === null ? null : round3(lowStockThreshold), updatedAt: new Date() })
-        .where(eq(inventoryItems.id, id));
+        .where(and(eq(inventoryItems.id, id), eq(inventoryItems.shopId, shopId)));
     }
   });
 }
 
-export async function createItem(input: ItemInput): Promise<InventoryItem> {
-  const [item] = await getDb().insert(inventoryItems).values(normaliseItem(input)).returning();
+/**
+ * One stock item per name in a shop: "nuggets" and "NUGGETS" are the same shelf, so a second
+ * one is refused instead of splitting its stock and purchases in two. Archived items count —
+ * the answer then is to turn the old one back on, which keeps its history.
+ */
+async function assertItemNameFree(db: DbOrTx, shopId: ShopId, name: string, exceptId?: number) {
+  if (!name) throw new ServiceError("Give the item a name.", { name: "Required" });
+  const [dup] = await db
+    .select({ isActive: inventoryItems.isActive })
+    .from(inventoryItems)
+    .where(
+      and(
+        eq(inventoryItems.shopId, shopId),
+        eq(inventoryItems.name, name),
+        exceptId ? ne(inventoryItems.id, exceptId) : undefined
+      )
+    );
+  if (!dup) return;
+  throw new ServiceError(
+    dup.isActive
+      ? `There is already an item called ${name}.`
+      : `${name} already exists under Archived. Open it there and turn "In use" back on.`,
+    { name: dup.isActive ? `${name} is already in your list` : `${name} is archived — turn it back on instead` }
+  );
+}
+
+export async function createItem(shopId: ShopId, input: ItemInput): Promise<InventoryItem> {
+  const db = getDb();
+  const values = normaliseItem(input);
+  await assertItemNameFree(db, shopId, values.name);
+  const [item] = await db
+    .insert(inventoryItems)
+    .values({ ...values, shopId })
+    .returning();
   return item;
 }
 
-export async function updateItem(id: number, input: ItemInput): Promise<InventoryItem> {
+export async function updateItem(
+  shopId: ShopId,
+  id: number,
+  input: ItemInput
+): Promise<InventoryItem> {
   return getDb().transaction(async (tx) => {
-    const item = await lockItem(tx, id);
+    const item = await lockItem(tx, shopId, id);
+    await assertItemNameFree(tx, shopId, capsName(input.name), id);
 
     if (input.baseUnit !== item.baseUnit) {
       const [{ n }] = await tx
@@ -309,22 +357,24 @@ function purchaseTimestamp(purchaseDate: string): Date {
 }
 
 export async function recordPurchase(
+  shopId: ShopId,
   input: PurchaseInput,
   actorId: number
 ): Promise<{ purchaseId: number; item: InventoryItem }> {
   return getDb().transaction(async (tx) => {
-    const item = await lockItem(tx, input.itemId);
+    const item = await lockItem(tx, shopId, input.itemId);
     const qtyBase = toBase(item, input.enteredQty, input.enteredUnit, "enteredUnit");
     const totalCost = roundMoney(
       input.priceMode === "unit" ? input.enteredQty * input.price : input.price
     );
     const unitCost = round6(totalCost / qtyBase);
     const purchasedAt = purchaseTimestamp(input.purchaseDate);
-    const supplier = input.supplier ? titleCaseName(input.supplier) || null : null;
+    const supplier = input.supplier ? capsName(input.supplier) || null : null;
 
     const [purchase] = await tx
       .insert(inventoryPurchases)
       .values({
+        shopId,
         inventoryItemId: item.id,
         enteredQty: round3(input.enteredQty),
         enteredUnit: input.enteredUnit,
@@ -341,6 +391,7 @@ export async function recordPurchase(
       .returning({ id: inventoryPurchases.id });
 
     const { item: updated } = await applyMovement(tx, {
+      shopId,
       itemId: item.id,
       type: "purchase",
       delta: qtyBase,
@@ -359,29 +410,41 @@ export async function recordPurchase(
  * Deletes a purchase and its ledger rows, then rebuilds the item's stock and average cost
  * from what is left — as if the purchase had never been typed in.
  */
-export async function deletePurchase(purchaseId: number): Promise<InventoryItem> {
+export async function deletePurchase(shopId: ShopId, purchaseId: number): Promise<InventoryItem> {
   return getDb().transaction(async (tx) => {
     const [purchase] = await tx
       .select({ id: inventoryPurchases.id, inventoryItemId: inventoryPurchases.inventoryItemId })
       .from(inventoryPurchases)
-      .where(eq(inventoryPurchases.id, purchaseId))
+      .where(and(eq(inventoryPurchases.id, purchaseId), eq(inventoryPurchases.shopId, shopId)))
       .for("update");
     if (!purchase) throw new ServiceError("Purchase not found.");
 
     await tx
       .delete(stockMovements)
-      .where(and(eq(stockMovements.referenceType, "purchase"), eq(stockMovements.referenceId, purchaseId)));
-    await tx.delete(inventoryPurchases).where(eq(inventoryPurchases.id, purchaseId));
-    return recomputeItem(tx, purchase.inventoryItemId);
+      .where(
+        and(
+          eq(stockMovements.shopId, shopId),
+          eq(stockMovements.referenceType, "purchase"),
+          eq(stockMovements.referenceId, purchaseId)
+        )
+      );
+    await tx
+      .delete(inventoryPurchases)
+      .where(and(eq(inventoryPurchases.id, purchaseId), eq(inventoryPurchases.shopId, shopId)));
+    return recomputeItem(tx, shopId, purchase.inventoryItemId);
   });
 }
 
 /** Ledger rows the admin may delete by hand; sales and purchases are undone through their record. */
 const DELETABLE_MOVEMENTS: StockMovementType[] = ["opening", "adjustment", "wastage"];
 
-export async function deleteMovement(movementId: number): Promise<InventoryItem> {
+export async function deleteMovement(shopId: ShopId, movementId: number): Promise<InventoryItem> {
   return getDb().transaction(async (tx) => {
-    const [movement] = await tx.select().from(stockMovements).where(eq(stockMovements.id, movementId)).for("update");
+    const [movement] = await tx
+      .select()
+      .from(stockMovements)
+      .where(and(eq(stockMovements.id, movementId), eq(stockMovements.shopId, shopId)))
+      .for("update");
     if (!movement) throw new ServiceError("Ledger entry not found.");
     if (!DELETABLE_MOVEMENTS.includes(movement.type)) {
       throw new ServiceError(
@@ -390,8 +453,10 @@ export async function deleteMovement(movementId: number): Promise<InventoryItem>
           : "This entry comes from a purchase. Delete the purchase instead."
       );
     }
-    await tx.delete(stockMovements).where(eq(stockMovements.id, movementId));
-    return recomputeItem(tx, movement.inventoryItemId);
+    await tx
+      .delete(stockMovements)
+      .where(and(eq(stockMovements.id, movementId), eq(stockMovements.shopId, shopId)));
+    return recomputeItem(tx, shopId, movement.inventoryItemId);
   });
 }
 
@@ -400,9 +465,10 @@ export async function deleteMovement(movementId: number): Promise<InventoryItem>
  * it or when orders have consumed it (that history would lose its ingredient cost) — the
  * owner archives those instead.
  */
-export async function deleteInventoryItem(id: number): Promise<void> {
+export async function deleteInventoryItem(shopId: ShopId, id: number): Promise<void> {
   await getDb().transaction(async (tx) => {
-    const item = await lockItem(tx, id);
+    // Found in this shop and locked; every row below that points at it is in this shop too.
+    const item = await lockItem(tx, shopId, id);
     const [[{ n: recipeUses }], [{ n: soldRows }]] = await Promise.all([
       tx.select({ n: count() }).from(recipes).where(eq(recipes.inventoryItemId, id)),
       tx
@@ -436,12 +502,13 @@ export interface StockCountInput {
 }
 
 export async function setStockCount(
+  shopId: ShopId,
   itemId: number,
   input: StockCountInput,
   actorId: number
 ): Promise<{ item: InventoryItem; delta: number }> {
   return getDb().transaction(async (tx) => {
-    const item = await lockItem(tx, itemId);
+    const item = await lockItem(tx, shopId, itemId);
     const countedBase = toBase(item, input.countedQty, input.unit, "unit");
     const delta = round3(countedBase - item.currentQty);
     if (delta === 0) {
@@ -450,6 +517,7 @@ export async function setStockCount(
       });
     }
     const { item: updated } = await applyMovement(tx, {
+      shopId,
       itemId,
       type: "adjustment",
       delta,
@@ -469,14 +537,16 @@ export interface WastageInput {
 }
 
 export async function recordWastage(
+  shopId: ShopId,
   itemId: number,
   input: WastageInput,
   actorId: number
 ): Promise<InventoryItem> {
   return getDb().transaction(async (tx) => {
-    const item = await lockItem(tx, itemId);
+    const item = await lockItem(tx, shopId, itemId);
     const qtyBase = toBase(item, input.qty, input.unit, "unit");
     const { item: updated } = await applyMovement(tx, {
+      shopId,
       itemId,
       type: "wastage",
       delta: -qtyBase,

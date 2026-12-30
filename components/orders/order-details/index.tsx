@@ -23,7 +23,7 @@ import PageHeader from "@/components/layout/page-header";
 import FloatingBar from "@/components/layout/floating-bar";
 import PageBody from "@/components/layout/page-body";
 import type { PaymentMethod } from "@/db/schema/orders";
-import type { UserRole } from "@/db/schema/users";
+import type { ShopRole } from "@/db/schema/users";
 import PrinterSheet from "@/components/printing/printer-sheet";
 import { usePrinter } from "@/components/printing/use-printer";
 import type { CatalogCategory, OrderDetails as OrderDetailsData } from "@/server/orders/queries";
@@ -37,7 +37,7 @@ import { cancelOrderSchema, markPaidSchema } from "../schema";
 
 interface OrderDetailsProps {
   order: OrderDetailsData;
-  viewer: { id: number; role: UserRole };
+  viewer: { id: number; role: ShopRole };
   /** Decided on the server (admin: always; staff: own order within the cancel window). */
   canCancel: boolean;
   /** Why Cancel is missing (staff outside the window, someone else's order); shown instead of the button. */

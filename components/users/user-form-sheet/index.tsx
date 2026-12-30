@@ -7,7 +7,7 @@ import BottomSheet from "@/components/common/BottomSheet";
 import Button from "@/components/common/Button";
 import Input from "@/components/common/Input";
 import Select from "@/components/common/Select";
-import type { UserRole } from "@/db/schema/users";
+import type { ShopRole } from "@/db/schema/users";
 import { callAction } from "@/utils/call-action";
 import { validateAndSetErrors } from "@/utils/validation";
 import { createUserSchema } from "../schema";
@@ -26,7 +26,7 @@ export default function UserFormSheet({ open, onOpenChange }: UserFormSheetProps
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<UserRole>("staff");
+  const [role, setRole] = useState<ShopRole>("staff");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isPending, startTransition] = useTransition();
 
@@ -121,7 +121,7 @@ export default function UserFormSheet({ open, onOpenChange }: UserFormSheetProps
           options={ROLE_OPTIONS}
           value={role}
           onChange={(e) => {
-            setRole(e.target.value as UserRole);
+            setRole(e.target.value as ShopRole);
             clearError("role");
           }}
           error={errors.role}

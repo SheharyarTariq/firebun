@@ -28,7 +28,7 @@ export default function TabLinks({ tabs, className, ...props }: TabLinksProps) {
           href={tab.href}
           aria-current={tab.active ? "page" : undefined}
           className={cn(
-            "flex h-10 min-w-0 flex-1 items-center justify-center rounded-lg px-2 text-label transition-colors",
+            "flex h-11 min-w-0 flex-1 items-center justify-center rounded-lg px-2 text-label transition-colors",
             tab.active ? "bg-surface text-foreground shadow-1" : "text-muted active:bg-surface/60"
           )}
         >

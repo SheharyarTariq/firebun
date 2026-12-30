@@ -6,9 +6,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**Fire Bun** — a mobile-first web app for a single-branch fast-food shop in Pakistan (PKR).
-Staff take orders and print bills on an Android phone; the admin manages inventory, the menu
-(with recipes that deduct inventory), expenses and finance reports. The full design, data model,
+**Fire Bun** — a mobile-first web app for fast-food shops in Pakistan (PKR). Staff take orders
+and print bills on an Android phone; a shop's admin manages inventory, the menu (with recipes
+that deduct inventory), expenses and finance reports. It is **multi-tenant**: independent shops
+share one deployment and one sign-in page, and a super admin creates shops and sees their figures
+(see **Tenancy** below). Fire Bun itself is shop 1. The full design, data model,
 business rules and phased build plan are in `~/.claude/plans/i-want-to-create-compressed-mccarthy.md`
 (approved 2026-09-16). Phases: 0 Foundation ✅ · 1 Inventory ✅ · 2 Menu & recipes ✅ · 3 POS & orders ✅ ·
 4 Printing ✅ (G3 prints over Web Bluetooth; live at https://firebun.vercel.app) · 5 Expenses & finance ✅ ·
@@ -37,7 +39,7 @@ npm run lint         # ESLint (flat config)
 npm run typecheck    # tsc --noEmit
 npm run db:generate -- --name <change>   # drizzle-kit: write drizzle/NNNN_<change>.sql from db/schema (always pass --name)
 npm run db:migrate   # apply migrations (needs DIRECT_URL / DATABASE_URL in .env.local)
-npm run db:seed      # first admin (admin@gmail.com / Admin@123 unless SEED_ADMIN_* set), settings row, printed menu
+npm run db:seed      # shop 1's admin (admin@gmail.com / Admin@123 unless SEED_ADMIN_* set), settings, printed menu, stock; the super admin only when SEED_SUPER_ADMIN_* is set
 npm run db:studio    # Drizzle Studio
 ```
 
@@ -61,10 +63,38 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
   mode. Schema in `db/schema/*`, migrations in `drizzle/`. Every table has `.enableRLS()` (no
   policies; the app's `postgres` role bypasses it) — add it to new tables too.
 - **Auth**: email + password (`bcryptjs`), `jose` HS256 JWT in an httpOnly cookie (`fb_session`,
-  30 days). `proxy.ts` does the optimistic redirect; `server/auth/dal.ts` (`verifySession`,
-  `getCurrentUser`, `requireAdmin`) is the real guard used by pages and every Server Action.
-  Roles: `admin` (everything) and `staff` (counter, orders, expenses). No self-signup: admins create
-  accounts at `/users`; everyone can change their own password from More.
+  30 days). `proxy.ts` does the optimistic redirect (each role to `routes.ui.homeFor(role)`);
+  `server/auth/dal.ts` is the real guard used by every page, layout, Server Action and Route
+  Handler: `requireShopUser` / `requireShopAdmin` for shop screens, `requireSuperAdmin` for
+  `/platform`, `loadSessionUser` + `asShopUser` in Route Handlers (401/403 instead of redirects).
+  Roles: `admin` (everything in their shop), `staff` (counter, orders, expenses) and `super_admin`
+  (the platform, no shop). No self-signup: the super admin creates shops and their admins, a
+  shop's admins create its staff at `/users`; everyone can change their own password.
+- **Tenancy (the rule every query follows)**: `shops` table; **every shop-owned table has
+  `shop_id`** (child tables too). Every function in `server/<feature>/queries.ts` / `service.ts`
+  takes a `ShopId` (or a `ShopUser`) **from a guard, never from request input**, and every
+  statement filters on it: lookups by id are `and(eq(t.id, id), eq(t.shopId, shopId))`, inserts
+  stamp it, so a record id from another shop is simply "not found". `ShopId` is a branded number
+  (`server/auth/shop.ts`) that only the guards or `trustedShopId` (after the platform looked the
+  shop up) produce. RESTRICT/CASCADE links are two-column FKs `(shop_id, x_id) → parent (shop_id,
+  id)` (each parent has `unique (shop_id, id)`), so the database refuses a row linking two shops;
+  the SET NULL links (`order_items.menu_item_id / variant_id / deal_slot_id`, `orders.customer_id`)
+  and `stock_movements.reference_id` (no FK) are guarded by shop filters in code — keep them.
+  Per shop, not global: order numbers (`daily_counters` key), `orders.client_id`, customer phone,
+  menu slug, `settings` (one row per shop, keyed by `shop_id`), category order, the last-admin
+  rule. Global: `users.email` (the email alone picks the shop at sign-in) and every row id.
+  RLS has no policies and the app role bypasses it, so isolation lives entirely in these queries.
+  The JWT carries no shop: `loadSessionUser` reads `users.shop_id` and `shops.status` from the
+  database on every request, which is also how suspending a shop locks out its open sessions.
+  Verified 2026-12-30 by driving every id-taking service as shop A with shop B's ids (all
+  refused, B byte-identical) — rerun that kind of check after adding a feature.
+- **Platform (super admin)**: `app/platform/*` (no tab bar), `server/platform/queries.ts`
+  (per-shop totals grouped by `shop_id`, same money rules as Finance; purchases by ingredient)
+  and `service.ts` (`createShop` = shop + settings + first admin in one transaction;
+  suspend/reactivate; add, reset or deactivate a shop's admins). It is read-only for a shop's
+  data: no menu, stock, order or staff changes. The shop page reuses `getFinanceReport` and
+  `FinanceReportView` (`tabLinks={false}`). New shops start empty. `config.appName` is the
+  platform's name (sign-in, tab titles, install name); a shop's own name is `settings.shopName`.
 - **Reads/writes**: Server Components → `server/<feature>/queries.ts`; Client → Server Actions in
   `app/.../actions.ts` → `server/<feature>/service.ts`, wrapped with `validatedAction`/`runAction`
   from `server/run-action.ts`. See the `web-api-patterns` skill.
@@ -131,6 +161,12 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
   any order type — delivery COD, or food taken on credit — and the order is `pending` until
   `markOrderPaid`. `cancelOrder` optionally restocks with `sale_reversal` rows;
   `cancelDenialReason` holds the staff/admin rule (also used by the page).
+- **Putting an order's stock back always goes through `stockStillOut`** (`server/orders/service.ts`):
+  every `sale` row netted against every `sale_reversal` the order already has, with the average
+  cost of what is still out. Editing and cancelling both use it. Until 2026-12-30 cancelling
+  replayed the `sale` rows alone, so an order edited and then cancelled with restock got its
+  first deduction back twice (3 burgers edited to 1 then cancelled returned 400 g of cheese for
+  300 g taken) — never read `sale` rows on their own to mean "what this order took".
 - **Orders list dates**: `/orders?date=` is one business day (‹ › arrows); `?from=&to=` is an
   inclusive span (calendar button → `components/orders/date-range-sheet`), capped at 92 days in
   the page and grouped by business date on screen because `daily_seq` restarts every day.
@@ -183,8 +219,11 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
 - **Expenses & finance**: `server/expenses/service.ts` (staff may add when `staffCanAddExpenses`,
   only admins edit/delete; staff see only their own rows), `server/finance/queries.ts#getFinanceReport`
   (cash basis over inclusive business-date ranges: income from completed orders, spend = non-voided
-  purchases + expenses, pending COD shown separately, ingredient cost from `sale` movement cost
-  snapshots, top sellers from parent lines only). Period presets live in `utils/helper`
+  purchases + expenses, pending COD shown separately, ingredient cost from the cost snapshots of
+  `orderCostRows` — `sale` **and** `sale_reversal` rows, so an edited order costs only its final
+  version (counting sales alone charged it for every version; fixed 2026-12-30, which also
+  corrects past reports) — top sellers from parent lines only, grouped by `upper()` of the
+  name/size snapshots because lines sold before names went to capitals are mixed case). Period presets live in `utils/helper`
   (`rangeForPreset`, `PeriodPicker` component). Finance has four tabs under one layout —
   `/finance` (summary), `/finance/orders`, `/finance/purchases`, `/finance/expenses` — sharing the
   period in the URL (`periodSearch` in `utils/helper`); the tabs page 50 rows (`?page=`) through
@@ -193,6 +232,8 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
   `server/finance/exports.ts`, so the table and the file never disagree.
 - **Cart**: `components/pos/cart-store.ts` (zustand, persisted to `localStorage` with a 3-hour
   expiry, one `clientId` per cart). Render cart-dependent UI only after `useHydrated()` is true.
+  localStorage belongs to the browser, not the account: the cart records its `shopId`, the
+  counter calls `bindShop` (another shop's cart is dropped), and Sign out clears it.
   Placing an order keeps the cashier on the counter (`PlacedBar` with Print / Open); single-price
   items add on tap, sized items add the size picked on their chips (per-size stepper, "…" opens the
   sheet on that size), deals open a sheet.
@@ -225,6 +266,18 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
   each open.
 - **Dev server**: only one `next dev` per folder (Next 16 refuses a second); check pages against the
   running one with a forged `fb_session` JWT (`jose`, `AUTH_SECRET`, sub = user id, tv = 0).
+- **Names of things are stored in CAPITALS** (owner's decision, 2026-12-30): every service saves
+  menu categories, items, deals, sizes, deal slot labels, inventory items, suppliers and expense
+  categories through `capsName` (`utils/helper`: trim, collapse spaces, upper case), so "nuggets"
+  and "NUGGETS" are one name. Duplicates are refused per shop with a message saying where the
+  twin is (hidden/archived ones included — the answer is to turn the old one back on), backed by
+  unique indexes on `(shop_id, name)` for inventory items, categories and menu items, and the
+  existing `(menu_item_id, name)` on sizes. Migration `0009_names_in_capitals` rewrote saved names
+  the same way (case-only twins got " 2", " 3"). **People's names** (customers, staff, the name
+  on an order) still go through `titleCaseName`; the shop's name is as typed. Order-line
+  snapshots were not rewritten. The single-price size is `DEFAULT_SIZE` ("REGULAR"); compare with
+  `isDefaultSize()`, never `=== "Regular"`, because old snapshots still say "Regular". Name fields
+  pass `caps` to `Input` (shows capitals as typed, phone keyboard in caps).
 - **Field rows**: a button beside a field goes in `Input`'s `action` prop, and rows of labelled
   fields use `items-start`, never `items-end` — an error or hint under one field used to lift it
   out of line with its neighbour. Controls on a page (not in a sheet) cap at `lg:max-w-md`.
@@ -237,7 +290,9 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
 ## Environment
 
 `.env.local` (see `.env.example`): `DATABASE_URL` (session pooler 5432), optional `DIRECT_URL`,
-`AUTH_SECRET`, optional `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, and the `NEXT_PUBLIC_SUPABASE_*`
+`AUTH_SECRET`, optional `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, optional
+`SEED_SUPER_ADMIN_EMAIL` / `SEED_SUPER_ADMIN_PASSWORD` (no default: that account sees every shop),
+and the `NEXT_PUBLIC_SUPABASE_*`
 keys for later Storage use. Public config lives in `config.ts`; secrets are read lazily in
 `server/env.ts`. `npm run db:seed` also seeds the shop's 27 starting inventory items
 (`db/seed-data/inventory.ts`) with one pack each as opening stock.

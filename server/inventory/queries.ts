@@ -1,16 +1,18 @@
 import "server-only";
 import { cache } from "react";
-import { asc, count, desc, eq, getTableColumns, sql, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, sql, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import { inventoryItems, inventoryPurchases, menuItems, menuItemVariants, recipes, stockMovements } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
 
 /** true when the owner set a limit and stock is at or below it. */
 const neededExpr = sql<boolean>`(${inventoryItems.lowStockThreshold} is not null and ${inventoryItems.currentQty} <= ${inventoryItems.lowStockThreshold})`;
 
-export async function listInventoryItems() {
+export async function listInventoryItems(shopId: ShopId) {
   return getDb()
     .select({ ...getTableColumns(inventoryItems), needed: neededExpr })
     .from(inventoryItems)
+    .where(eq(inventoryItems.shopId, shopId))
     .orderBy(desc(inventoryItems.isActive), desc(neededExpr), asc(inventoryItems.name));
 }
 
@@ -23,22 +25,26 @@ export interface InventoryAttention {
   negative: number;
 }
 
-export async function countInventoryAttention(): Promise<InventoryAttention> {
+export async function countInventoryAttention(shopId: ShopId): Promise<InventoryAttention> {
   const [row] = await getDb()
     .select({
       needed: count(sql`case when ${neededExpr} then 1 end`),
       negative: count(sql`case when ${inventoryItems.currentQty} < 0 then 1 end`),
     })
     .from(inventoryItems)
-    .where(eq(inventoryItems.isActive, true));
+    .where(and(eq(inventoryItems.shopId, shopId), eq(inventoryItems.isActive, true)));
   return { needed: row?.needed ?? 0, negative: row?.negative ?? 0 };
 }
 
-/** Memoised per request: generateMetadata and the page both call it. */
-export const getInventoryItemDetails = cache(async (id: number) => {
+/**
+ * Memoised per request: generateMetadata and the page both call it. Once the item is found
+ * in the shop, its movements, purchases and recipes are too — the two-column foreign keys
+ * keep every row pointing at it in the same shop.
+ */
+export const getInventoryItemDetails = cache(async (shopId: ShopId, id: number) => {
   const db = getDb();
   const item = await db.query.inventoryItems.findFirst({
-    where: eq(inventoryItems.id, id),
+    where: and(eq(inventoryItems.id, id), eq(inventoryItems.shopId, shopId)),
   });
   if (!item) return null;
 

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import OrdersScreen from "@/components/orders";
 import { ORDER_STATUSES, type OrderStatus } from "@/db/schema";
-import { getCurrentUser } from "@/server/auth/dal";
+import { requireShopUser } from "@/server/auth/dal";
 import { getOrderSummary, getUnpaidSummary, listOrders } from "@/server/orders/queries";
 import { getTodayBusinessDate } from "@/server/settings/queries";
 import { isIsoDate, shiftIsoDate, type DateRange } from "@/utils/helper";
@@ -25,7 +25,8 @@ function resolveRange(from: string | undefined, to: string | undefined, today: s
 }
 
 export default async function OrdersPage({ searchParams }: PageProps) {
-  const [{ date, from, to, status }, today] = await Promise.all([searchParams, getTodayBusinessDate(), getCurrentUser()]);
+  const { shopId } = await requireShopUser();
+  const [{ date, from, to, status }, today] = await Promise.all([searchParams, getTodayBusinessDate(shopId)]);
 
   const range = resolveRange(from, to, today);
   // A range that collapses to one day (or none) falls back to the day view.
@@ -35,10 +36,10 @@ export default async function OrdersPage({ searchParams }: PageProps) {
 
   // One query for the whole span; the status chips filter on the phone without a round trip.
   const [orders, summary, unpaid] = await Promise.all([
-    listOrders(span),
-    getOrderSummary(span),
+    listOrders(shopId, span),
+    getOrderSummary(shopId, span),
     // All-time, so an older tab is never hidden by the date filter.
-    getUnpaidSummary(),
+    getUnpaidSummary(shopId),
   ]);
 
   return (

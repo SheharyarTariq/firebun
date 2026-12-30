@@ -172,6 +172,7 @@ export default function PurchaseSheet({ open, onOpenChange, item, suppliers = []
           label="Supplier (optional)"
           placeholder="e.g. Metro"
           autoComplete="off"
+          caps
           list={suppliers.length > 0 ? supplierListId : undefined}
           value={supplier}
           onChange={(e) => {

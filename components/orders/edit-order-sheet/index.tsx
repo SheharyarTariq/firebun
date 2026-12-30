@@ -18,7 +18,7 @@ import Toggle from "@/components/common/Toggle";
 import type { CatalogCategory } from "@/server/orders/queries";
 import type { OrderDetails } from "@/server/orders/queries";
 import { callAction } from "@/utils/call-action";
-import { formatMoney } from "@/utils/helper";
+import { capsName, formatMoney, isDefaultSize } from "@/utils/helper";
 
 interface EditOrderSheetProps {
   open: boolean;
@@ -60,8 +60,9 @@ export default function EditOrderSheet({ open, onOpenChange, order, catalog, onS
       return {
         key: `line-${p.id}`,
         variantId: p.variantId ?? 0,
-        name: p.nameSnapshot,
-        variantName: p.variantNameSnapshot,
+        // In capitals like the menu; older lines were saved before names went to capitals.
+        name: capsName(p.nameSnapshot),
+        variantName: capsName(p.variantNameSnapshot),
         unitPrice: p.unitPriceSnapshot,
         quantity: p.quantity,
         note: p.note,
@@ -227,8 +228,8 @@ export default function EditOrderSheet({ open, onOpenChange, order, catalog, onS
                 trailing={<span className="text-sm font-semibold tabular-nums">{formatMoney(v.price)}</span>}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{v.itemName}</span>
-                  {v.variantName !== "Regular" && <span className="block text-xs text-muted">{v.variantName}</span>}
+                  <span className="line-clamp-2 text-sm font-medium">{v.itemName}</span>
+                  {!isDefaultSize(v.variantName) && <span className="block text-xs text-muted">{v.variantName}</span>}
                 </span>
               </ListRow>
             ))}
@@ -263,7 +264,7 @@ export default function EditOrderSheet({ open, onOpenChange, order, catalog, onS
             {lines.map((line) => (
               <div key={line.key} className="flex items-center gap-3 px-4 py-3">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">
+                  <span className="line-clamp-2 text-sm font-medium">
                     {line.name}
                     {line.isDeal && (
                       <Badge className="ml-2" variant="brand">
@@ -272,7 +273,7 @@ export default function EditOrderSheet({ open, onOpenChange, order, catalog, onS
                     )}
                   </span>
                   <span className="block text-xs text-muted">
-                    {line.variantName !== "Regular" ? `${line.variantName} · ` : ""}
+                    {!isDefaultSize(line.variantName) ? `${line.variantName} · ` : ""}
                     {formatMoney(line.unitPrice)} each
                   </span>
                 </span>

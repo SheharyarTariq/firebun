@@ -1,3 +1,4 @@
+export * from "./shops";
 export * from "./users";
 export * from "./settings";
 export * from "./inventory";

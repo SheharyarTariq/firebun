@@ -21,7 +21,7 @@ project-root/
 ├── db/                       # Drizzle schema, client, seed
 │   ├── index.ts              # getDb() — lazy postgres.js + Drizzle client
 │   ├── schema/               # One file per domain, re-exported from index.ts
-│   ├── seed.ts               # npm run db:seed (admin user, settings, menu)
+│   ├── seed.ts               # npm run db:seed (shop 1: admin, settings, menu, stock; super admin)
 │   └── seed-data/            # Static seed data (the printed menu)
 ├── drizzle/                  # Generated SQL migrations (commit them)
 ├── utils/                    # Pure helpers shared by client and server
@@ -55,7 +55,10 @@ app/
 ├── auth/
 │   ├── sign-in/{page.tsx,actions.ts}
 │   └── sign-out/route.ts         # Clears the session cookie
-├── (app)/                        # Signed-in shell: bottom nav, getCurrentUser()
+├── platform/                     # Super admin only (requireSuperAdmin): shops list, new shop, one shop
+│   ├── {layout,page,loading}.tsx, actions.ts
+│   └── shops/{new,[shop-id]}/page.tsx
+├── (app)/                        # A shop's signed-in shell: bottom nav, requireShopUser()
 │   ├── layout.tsx
 │   ├── loading.tsx
 │   ├── pos/{page.tsx,actions.ts}
@@ -63,7 +66,7 @@ app/
 │   │   └── [order-id]/page.tsx
 │   ├── expenses/{page.tsx,actions.ts}
 │   ├── more/page.tsx
-│   └── (admin)/                  # requireAdmin() in layout.tsx; URLs have no "/admin" prefix
+│   └── (admin)/                  # requireShopAdmin() in layout.tsx; URLs have no "/admin" prefix
 │       ├── layout.tsx
 │       ├── inventory/{page.tsx,actions.ts}
 │       │   └── [item-id]/page.tsx
@@ -120,7 +123,8 @@ server/
 │   ├── constants.ts  jwt.ts      # Cookie name, jose sign/verify (proxy-safe, no Next imports)
 │   ├── session.ts                # createSession / deleteSession (cookies)
 │   ├── password.ts               # bcryptjs hash / verify
-│   └── dal.ts                    # getSession, verifySession, getCurrentUser, requireAdmin
+│   ├── shop.ts                   # ShopId (branded) — every query's tenant key
+│   └── dal.ts                    # requireShopUser, requireShopAdmin, requireSuperAdmin, loadSessionUser
 └── <feature>/
     ├── queries.ts                # Read functions used by pages
     └── service.ts                # Business rules + transactions used by actions

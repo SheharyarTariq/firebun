@@ -4,6 +4,7 @@ import Card from "@/components/common/Card";
 import EmptyState from "@/components/common/EmptyState";
 import ListRow from "@/components/common/ListRow";
 import type { DealSlotFull } from "@/server/menu/queries";
+import { isDefaultSize } from "@/utils/helper";
 
 interface SlotListProps {
   slots: DealSlotFull[];
@@ -29,7 +30,7 @@ export default function SlotList({ slots, onEdit }: SlotListProps) {
         const names = slot.options
           .slice(0, 3)
           .map((o) =>
-            o.variant.name === "Regular" ? o.variant.item.name : `${o.variant.item.name} (${o.variant.name})`
+            isDefaultSize(o.variant.name) ? o.variant.item.name : `${o.variant.item.name} (${o.variant.name})`
           );
         return (
           <ListRow key={slot.id} onClick={() => onEdit(slot)} trailing="pencil">

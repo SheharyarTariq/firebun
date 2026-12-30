@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import ExpensesTable from "@/components/finance/expenses-table";
+import { requireShopAdmin } from "@/server/auth/dal";
 import { financePage } from "@/server/finance/exports";
 import { exportExpenses, getExpensesSummary } from "@/server/finance/queries";
 import { getTodayBusinessDate } from "@/server/settings/queries";
@@ -12,9 +13,13 @@ interface PageProps {
 }
 
 export default async function FinanceExpensesPage({ searchParams }: PageProps) {
-  const [query, today] = await Promise.all([searchParams, getTodayBusinessDate()]);
+  const { shopId } = await requireShopAdmin();
+  const [query, today] = await Promise.all([searchParams, getTodayBusinessDate(shopId)]);
   const { preset, range } = resolvePeriod(query, today, FINANCE_PRESETS, "today");
   const { page, window } = financePage(query.page);
-  const [rows, summary] = await Promise.all([exportExpenses(range, window), getExpensesSummary(range)]);
+  const [rows, summary] = await Promise.all([
+    exportExpenses(shopId, range, window),
+    getExpensesSummary(shopId, range),
+  ]);
   return <ExpensesTable rows={rows} summary={summary} range={range} preset={preset} page={page} />;
 }

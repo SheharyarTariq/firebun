@@ -24,7 +24,7 @@ import Toggle from "@/components/common/Toggle";
 import type { MenuCategory, MenuItem, MenuItemKind } from "@/db/schema";
 import type { DealUsage } from "@/server/menu/queries";
 import { callAction } from "@/utils/call-action";
-import { parseNumberInput } from "@/utils/helper";
+import { capsName, DEFAULT_SIZE, parseNumberInput } from "@/utils/helper";
 import { routes } from "@/utils/routes";
 import { validateAndSetErrors } from "@/utils/validation";
 import { createMenuItemSchema, updateMenuItemSchema } from "../schema";
@@ -53,7 +53,7 @@ interface VariantRow {
 const NEW_CATEGORY = "__new__";
 
 const SIZE_TEMPLATES: { label: string; sizes: string[] }[] = [
-  { label: "Single price", sizes: ["Regular"] },
+  { label: "Single price", sizes: [DEFAULT_SIZE] },
   { label: "S / M / L / XL", sizes: ["S", "M", "L", "XL"] },
   { label: "S / L", sizes: ["S", "L"] },
 ];
@@ -75,7 +75,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
   );
   const [kind, setKind] = useState<MenuItemKind>(item?.kind ?? "single");
   const [description, setDescription] = useState(item?.description ?? "");
-  const [rows, setRows] = useState<VariantRow[]>(() => makeRows(["Regular"]));
+  const [rows, setRows] = useState<VariantRow[]>(() => makeRows([DEFAULT_SIZE]));
   const [isActive, setIsActive] = useState(item?.isActive ?? true);
   const [isAvailable, setIsAvailable] = useState(item?.isAvailable ?? true);
   const [showOnPublicMenu, setShowOnPublicMenu] = useState(item?.showOnPublicMenu ?? true);
@@ -102,7 +102,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
         setErrors((prev) => ({ ...prev, categoryId: result.error }));
         return;
       }
-      // The server title-cases it, so "burgers" comes back as the "Burgers" we select here.
+      // The server saves it in capitals, so "burgers" comes back as the BURGERS we select here.
       setCategoryId(String(result.data.id));
       setNewCategory("");
       setCreatingCategory(false);
@@ -147,7 +147,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
           toast.error(result.error);
           return;
         }
-        toast.success(`${name.trim()} updated`);
+        toast.success(`${capsName(name)} updated`);
         onOpenChange(false);
       });
       return;
@@ -158,8 +158,8 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
       name,
       kind,
       description: description.trim() || undefined,
-      // One size has no name field: it is "Regular", which the bill and cart leave out.
-      variants: rows.map((r) => ({ name: rows.length === 1 ? "Regular" : r.name, price: parseNumberInput(r.price) })),
+      // One size has no name field: it is the default size, which the bill and cart leave out.
+      variants: rows.map((r) => ({ name: rows.length === 1 ? DEFAULT_SIZE : r.name, price: parseNumberInput(r.price) })),
     };
     if (!(await validateAndSetErrors(createMenuItemSchema, values, setErrors))) return;
     startTransition(async () => {
@@ -309,7 +309,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
               value={kind}
               onChange={(next) => {
                 setKind(next);
-                if (next === "deal") setRows(makeRows(["Regular"]));
+                if (next === "deal") setRows(makeRows([DEFAULT_SIZE]));
               }}
               options={[
                 { value: "single", label: "Item" },
@@ -323,7 +323,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
           label="Name"
           placeholder={kind === "deal" ? "e.g. Deal 9" : "e.g. Zinger Burger"}
           autoComplete="off"
-          autoCapitalize="words"
+          caps
           value={name}
           onChange={(e) => {
             setName(e.target.value);
@@ -358,7 +358,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
                 id={newCategoryId}
                 placeholder="e.g. Burgers"
                 autoComplete="off"
-                autoCapitalize="words"
+                caps
                 value={newCategory}
                 onChange={(e) => {
                   setNewCategory(e.target.value);
@@ -442,7 +442,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
                     <Input
                       aria-label="Size name"
                       placeholder="Size"
-                      autoCapitalize="words"
+                      caps
                       value={row.name}
                       onChange={(e) => updateRow(row.key, { name: e.target.value })}
                       containerClassName="w-28"

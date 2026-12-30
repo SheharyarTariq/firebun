@@ -126,7 +126,7 @@ export default function ExpenseSheet({ open, onOpenChange, expense, categories, 
             <Input
               placeholder="Type a category"
               autoComplete="off"
-              autoCapitalize="words"
+              caps
               autoFocus
               value={customCategory}
               onChange={(e) => {

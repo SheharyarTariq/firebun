@@ -3,6 +3,7 @@ import { cache } from "react";
 import { and, count, desc, eq, ilike, or, sql, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import { customers, orders } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
 import { normalisePhone } from "@/utils/helper";
 
 /**
@@ -33,7 +34,7 @@ export interface CustomerRow {
 const byLabel = [sql`${customers.name} is null`, sql`lower(${customers.name})`, customers.phone];
 
 /** The customer book: whoever owes money first, then alphabetically. */
-export async function listCustomersWithBalance(): Promise<CustomerRow[]> {
+export async function listCustomersWithBalance(shopId: ShopId): Promise<CustomerRow[]> {
   const rows = await getDb()
     .select({
       id: customers.id,
@@ -46,7 +47,8 @@ export async function listCustomersWithBalance(): Promise<CustomerRow[]> {
       lastOrderAt: sql<Date | null>`max(${orders.createdAt})`,
     })
     .from(customers)
-    .leftJoin(orders, eq(orders.customerId, customers.id))
+    .leftJoin(orders, and(eq(orders.customerId, customers.id), eq(orders.shopId, shopId)))
+    .where(eq(customers.shopId, shopId))
     .groupBy(customers.id)
     .orderBy(desc(owedExpr), ...byLabel);
 
@@ -57,15 +59,16 @@ export async function listCustomersWithBalance(): Promise<CustomerRow[]> {
  * The whole book for the counter picker, in dropdown order. Fetched once when the cashier
  * opens it and filtered in the browser after that, so typing costs no round trips.
  */
-export async function listCustomersForPicker() {
+export async function listCustomersForPicker(shopId: ShopId) {
   return getDb()
     .select({ id: customers.id, name: customers.name, phone: customers.phone })
     .from(customers)
+    .where(eq(customers.shopId, shopId))
     .orderBy(...byLabel);
 }
 
 /** Counter autocomplete: match on either the name or the phone, whichever they typed. */
-export async function searchCustomers(query: string, limit = 8) {
+export async function searchCustomers(shopId: ShopId, query: string, limit = 8) {
   const text = query.trim();
   if (text.length < 2) return [];
   const digits = normalisePhone(text);
@@ -74,17 +77,22 @@ export async function searchCustomers(query: string, limit = 8) {
     .select({ id: customers.id, name: customers.name, phone: customers.phone })
     .from(customers)
     .where(
-      digits.length >= 3
-        ? or(ilike(customers.name, `%${text}%`), ilike(customers.phone, `%${digits}%`))
-        : ilike(customers.name, `%${text}%`)
+      and(
+        eq(customers.shopId, shopId),
+        digits.length >= 3
+          ? or(ilike(customers.name, `%${text}%`), ilike(customers.phone, `%${digits}%`))
+          : ilike(customers.name, `%${text}%`)
+      )
     )
     .orderBy(...byLabel)
     .limit(limit);
 }
 
-export const getCustomerDetails = cache(async (id: number) => {
+export const getCustomerDetails = cache(async (shopId: ShopId, id: number) => {
   const db = getDb();
-  const customer = await db.query.customers.findFirst({ where: eq(customers.id, id) });
+  const customer = await db.query.customers.findFirst({
+    where: and(eq(customers.id, id), eq(customers.shopId, shopId)),
+  });
   if (!customer) return null;
 
   const [history, [totals]] = await Promise.all([
@@ -99,13 +107,13 @@ export const getCustomerDetails = cache(async (id: number) => {
         total: orders.total,
       })
       .from(orders)
-      .where(eq(orders.customerId, id))
+      .where(and(eq(orders.customerId, id), eq(orders.shopId, shopId)))
       .orderBy(desc(orders.createdAt))
       .limit(100),
     db
       .select({ owed: owedExpr, spent: spentExpr, orderCount: count(orders.id) })
       .from(orders)
-      .where(eq(orders.customerId, id)),
+      .where(and(eq(orders.customerId, id), eq(orders.shopId, shopId))),
   ]);
 
   return {
@@ -120,10 +128,19 @@ export const getCustomerDetails = cache(async (id: number) => {
 export type CustomerDetails = NonNullable<Awaited<ReturnType<typeof getCustomerDetails>>>;
 
 /** Whether this customer still owes anything — the reason a delete can be refused. */
-export async function countUnpaidOrdersFor(customerId: number): Promise<{ orders: number; amount: number }> {
+export async function countUnpaidOrdersFor(
+  shopId: ShopId,
+  customerId: number
+): Promise<{ orders: number; amount: number }> {
   const [row] = await getDb()
     .select({ n: count(), amount: sum(orders.total) })
     .from(orders)
-    .where(and(eq(orders.customerId, customerId), eq(orders.status, "pending")));
+    .where(
+      and(
+        eq(orders.shopId, shopId),
+        eq(orders.customerId, customerId),
+        eq(orders.status, "pending")
+      )
+    );
   return { orders: row?.n ?? 0, amount: Number(row?.amount ?? 0) };
 }
