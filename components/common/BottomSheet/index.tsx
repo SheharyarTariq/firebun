@@ -21,6 +21,8 @@ interface BottomSheetProps {
    * a new `key` on each open (the "edited" flag is not reset otherwise).
    */
   guardUnsaved?: boolean;
+  /** With `guardUnsaved`: something was changed outside the sheet's own fields (a picker sheet). */
+  dirty?: boolean;
   /**
    * Form sheets: wraps the body and footer in a `<form>` so Enter in a field submits. Give the
    * primary footer button `type="submit"` (instead of `onClick`); while it is disabled or
@@ -29,7 +31,7 @@ interface BottomSheetProps {
   onSubmit?: () => void;
 }
 
-interface SheetProps extends Omit<BottomSheetProps, "guardUnsaved"> {
+interface SheetProps extends Omit<BottomSheetProps, "guardUnsaved" | "dirty"> {
   /** Fires when something inside the scroll area is edited (used by `guardUnsaved`). */
   onEdit?: () => void;
 }
@@ -124,7 +126,7 @@ function Sheet({ open, onOpenChange, title, description, children, footer, class
  * Mark the field to focus with `data-autofocus="true"`: it is focused once the sheet has
  * finished sliding in, so the keyboard does not fight the animation.
  */
-export default function BottomSheet({ guardUnsaved = false, open, onOpenChange, ...sheet }: BottomSheetProps) {
+export default function BottomSheet({ guardUnsaved = false, dirty = false, open, onOpenChange, ...sheet }: BottomSheetProps) {
   // Parents remount form sheets with a new `key` on each open, so this starts clean every time.
   const [edited, setEdited] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -132,7 +134,7 @@ export default function BottomSheet({ guardUnsaved = false, open, onOpenChange, 
   if (!guardUnsaved) return <Sheet {...sheet} open={open} onOpenChange={onOpenChange} />;
 
   const handleOpenChange = (next: boolean) => {
-    if (!next && edited) {
+    if (!next && (edited || dirty)) {
       setConfirming(true);
       return;
     }

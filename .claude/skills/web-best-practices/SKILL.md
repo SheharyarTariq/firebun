@@ -89,6 +89,7 @@ container hard-coded `max-w-lg`. On a 1920px monitor that left 82% of the window
 | `NumberStepper` | `…/NumberStepper` | −/+ quantity, `min`/`max`/`step` |
 | `BottomSheet` | `…/BottomSheet` | `open`, `onOpenChange`, `title`, `description`, `footer` |
 | `ConfirmSheet` | `…/ConfirmSheet` | confirm/cancel with `destructive`, `isLoading`, optional children |
+| `ItemPicture` | `…/ItemPicture` | a menu item's picture; `src` from `image_url`, renders nothing when null |
 | `Badge` | `…/Badge` | `variant`: neutral · brand · success · warning · danger · info |
 | `Card`, `Loader`, `EmptyState`, `BackArrow` | `…/Card` etc. | `EmptyState` takes a lucide `icon` |
 | `PageHeader` | `@/components/layout/page-header` | `title`, `subtitle`, `backHref`, `actions` |

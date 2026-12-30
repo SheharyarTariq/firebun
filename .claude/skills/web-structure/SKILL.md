@@ -25,7 +25,7 @@ project-root/
 │   └── seed-data/            # Static seed data (the printed menu)
 ├── drizzle/                  # Generated SQL migrations (commit them)
 ├── utils/                    # Pure helpers shared by client and server
-├── public/assets/            # Static assets (PWA icons, images)
+├── public/assets/            # Static assets (PWA icons; food/ = the menu picture library)
 ├── proxy.ts                  # Optimistic auth redirect (Next 16 name for middleware)
 ├── config.ts                 # Public config (app name, timezone, NEXT_PUBLIC_* only)
 ├── drizzle.config.ts
@@ -151,6 +151,7 @@ utils/
 ├── cn.ts                 # clsx + tailwind-merge
 ├── routes/index.ts       # All UI paths and the few API paths
 ├── helper/index.ts       # formatMoney, formatDateTime, businessDateFor, unit conversions
+├── food-images/index.ts  # Menu picture library + suggestFoodImage
 ├── validation/index.ts   # validateForm / validateAndSetErrors (yup)
 └── action-result.ts      # ActionResult<T>, ok(), fail()
 ```

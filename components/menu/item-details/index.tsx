@@ -7,6 +7,7 @@ import { setItemAvailabilityAction } from "@/app/(app)/(admin)/menu/actions";
 import Badge from "@/components/common/Badge";
 import Button from "@/components/common/Button";
 import Card from "@/components/common/Card";
+import ItemPicture from "@/components/common/ItemPicture";
 import SectionHeading from "@/components/common/SectionHeading";
 import Toggle from "@/components/common/Toggle";
 import PageHeader from "@/components/layout/page-header";
@@ -85,7 +86,12 @@ export default function MenuItemDetails({ details }: MenuItemDetailsProps) {
       />
 
       <PageBody gap={4}>
-        {item.description && <p className="px-1 text-sm text-muted">{item.description}</p>}
+        {(item.imageUrl || item.description) && (
+          <div className="flex items-center gap-3 px-1">
+            <ItemPicture src={item.imageUrl} className="h-14 w-14" />
+            {item.description && <p className="min-w-0 text-sm text-muted">{item.description}</p>}
+          </div>
+        )}
 
         <Toggle
           label={item.isAvailable ? "Available on the counter" : "Sold out"}

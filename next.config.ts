@@ -11,10 +11,15 @@ const nextConfig: NextConfig = {
           { key: "Service-Worker-Allowed", value: "/" },
         ],
       },
+      {
+        // Menu pictures: a changed picture gets a new file name (utils/food-images).
+        source: "/assets/food/:file*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
     ];
   },
   images: {
-    // Menu item images will live in Supabase Storage (or Cloudflare R2 later).
+    // For photos a shop uploads itself, later (Supabase Storage); the ready-made ones are local.
     remotePatterns: [
       {
         protocol: "https",

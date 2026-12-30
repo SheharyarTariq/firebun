@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, eq, inArray, max, ne } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, max, ne } from "drizzle-orm";
 import { getDb, type DbOrTx } from "@/db";
 import {
   dealSlotOptions,
@@ -13,6 +13,7 @@ import {
 } from "@/db/schema";
 import type { ShopId } from "@/server/auth/shop";
 import { ServiceError } from "@/server/errors";
+import { suggestFoodImage } from "@/utils/food-images";
 import { capsName, roundMoney, slugify } from "@/utils/helper";
 
 /**
@@ -147,6 +148,7 @@ export interface CreateMenuItemInput {
   name: string;
   kind: MenuItemKind;
   description?: string | null;
+  imageUrl: string | null;
   variants: VariantInput[];
 }
 
@@ -248,6 +250,7 @@ export async function createMenuItem(
         kind: input.kind,
         slug: await uniqueSlug(tx, shopId, name),
         description: input.description?.trim() || null,
+        imageUrl: input.imageUrl,
         sortOrder: (m ?? -1) + 1,
       })
       .returning({ id: menuItems.id });
@@ -301,6 +304,7 @@ export interface UpdateMenuItemInput {
   categoryId: number;
   name: string;
   description?: string | null;
+  imageUrl: string | null;
   isActive: boolean;
   isAvailable: boolean;
   showOnPublicMenu: boolean;
@@ -346,6 +350,7 @@ export async function updateMenuItem(shopId: ShopId, id: number, input: UpdateMe
             ? existing.slug
             : await uniqueSlug(tx, shopId, name, id),
         description: input.description?.trim() || null,
+        imageUrl: input.imageUrl,
         isActive: input.isActive,
         isAvailable: input.isAvailable,
         showOnPublicMenu: input.showOnPublicMenu,
@@ -354,6 +359,42 @@ export async function updateMenuItem(shopId: ShopId, id: number, input: UpdateMe
       .where(and(eq(menuItems.id, id), eq(menuItems.shopId, shopId)))
       .returning();
     return row;
+  });
+}
+
+/**
+ * Gives every item on the menu that has no picture the one its name suggests; a picture
+ * somebody chose is never replaced. Returns how many got one.
+ */
+export async function addSuggestedImages(shopId: ShopId): Promise<number> {
+  return getDb().transaction(async (tx) => {
+    const items = await tx
+      .select({
+        id: menuItems.id,
+        name: menuItems.name,
+        kind: menuItems.kind,
+        description: menuItems.description,
+        categoryName: menuCategories.name,
+      })
+      .from(menuItems)
+      .innerJoin(menuCategories, eq(menuCategories.id, menuItems.categoryId))
+      .where(and(eq(menuItems.shopId, shopId), eq(menuItems.isActive, true), isNull(menuItems.imageUrl)))
+      .for("update", { of: menuItems });
+
+    const idsByImage = new Map<string, number[]>();
+    for (const item of items) {
+      const imageUrl = suggestFoodImage(item);
+      if (imageUrl) idsByImage.set(imageUrl, [...(idsByImage.get(imageUrl) ?? []), item.id]);
+    }
+    let changed = 0;
+    for (const [imageUrl, ids] of idsByImage) {
+      await tx
+        .update(menuItems)
+        .set({ imageUrl, updatedAt: new Date() })
+        .where(and(eq(menuItems.shopId, shopId), inArray(menuItems.id, ids)));
+      changed += ids.length;
+    }
+    return changed;
   });
 }
 

@@ -14,8 +14,8 @@ share one deployment and one sign-in page, and a super admin creates shops and s
 business rules and phased build plan are in `~/.claude/plans/i-want-to-create-compressed-mccarthy.md`
 (approved 2026-09-16). Phases: 0 Foundation ✅ · 1 Inventory ✅ · 2 Menu & recipes ✅ · 3 POS & orders ✅ ·
 4 Printing ✅ (G3 prints over Web Bluetooth; live at https://firebun.vercel.app) · 5 Expenses & finance ✅ ·
-6 Hardening (staff accounts, change password and shop settings already done; remaining: item images,
-nightly DB dump, public menu page).
+6 Hardening (staff accounts, change password, shop settings and ready-made item pictures already done;
+remaining: photos a shop uploads itself, nightly DB dump, public menu page).
 
 ## Critical: Next.js 16 — verify APIs against bundled docs
 
@@ -154,6 +154,16 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
   **Arrange** mode (`components/pos/arrange-grid`, `@dnd-kit`, drag by the grip or "to top");
   `reorderMenuItems` receives only the counter's active items, so hidden ones keep their slots.
   Moving an item to another category puts it last there.
+- **Item pictures** are a fixed library that ships with the app: `utils/food-images` lists them
+  (key, label, group, the words that suggest them) and the files are `public/assets/food/<key>.webp`
+  (168px WebP from Microsoft's MIT Fluent Emoji; licence beside them). `menu_items.image_url` holds
+  the path, and the schema accepts only library paths or null. Browsers and `public/sw.js` keep
+  these files for good, so **a changed picture needs a new key, and a key in use is never removed**.
+  `suggestFoodImage` picks from the last telling word of the name (PIZZA FRIES → fries), a deal from
+  the first thing in its description, then the category; a new item follows its name until somebody
+  picks. "Add pictures to N items" on Menu (`addSuggestedImages`) fills only items without one.
+  Draw them with `ItemPicture`. On the counter card the picture sits in the empty left of the
+  action row (beside the price while the stepper shows), so it adds no height — keep it that way.
 - **Orders**: `server/orders/service.ts#placeOrder` is one transaction: idempotent by `clientId`,
   re-prices from the DB, enforces the staff discount cap, expands deal slot choices into child
   lines (price 0), numbers per business day via `daily_counters`, and deducts stock with

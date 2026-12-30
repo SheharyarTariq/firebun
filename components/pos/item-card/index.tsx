@@ -4,6 +4,7 @@ import { useState } from "react";
 import { MoreHorizontal, Plus } from "lucide-react";
 import Badge from "@/components/common/Badge";
 import Chips from "@/components/common/Chips";
+import ItemPicture from "@/components/common/ItemPicture";
 import NumberStepper from "@/components/common/NumberStepper";
 import type { CatalogItem } from "@/server/orders/queries";
 import { cn } from "@/utils/cn";
@@ -106,18 +107,27 @@ export default function ItemCard({ item, inCart, inCartByVariant, onTap, onDecre
           * altogether. Don't put `items-start` back on the grid to "fix" that.
           */}
         <div className="mt-0.5 flex min-w-0 flex-1 flex-col items-start">
-          <span className={cn("min-w-0 truncate text-body money", isDeal && "text-brand")}>
-            {hasSizes && !sized && <span className="font-normal text-muted">from </span>}
-            {formatMoney(sized ? picked.price : min)}
-          </span>
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className={cn("min-w-0 truncate text-body money", isDeal && "text-brand")}>
+              {hasSizes && !sized && <span className="font-normal text-muted">from </span>}
+              {formatMoney(sized ? picked.price : min)}
+            </span>
+            {/* The stepper needs the whole action row, so the picture steps up beside the price. */}
+            {showStepper && <ItemPicture src={item.imageUrl} className="-my-1 h-7 w-7" />}
+          </div>
           {/* "DEAL 1"…"DEAL 8" say nothing on their own; what is inside is what the customer asks for. */}
           {isDeal && item.description && (
             <span className="mt-1 line-clamp-2 text-label text-ink-muted">{item.description}</span>
           )}
         </div>
 
-        {/* Fixed height with or without the stepper so the grid does not jump on the first tap. */}
+        {/*
+          * Fixed height with or without the stepper so the grid does not jump on the first tap.
+          * The picture lives in this row's empty left side, so it costs the counter no height:
+          * above the name it would have pushed a third of the menu off the screen.
+          */}
         <div className="mt-2 flex h-11 items-center justify-end gap-2">
+          {!showStepper && <ItemPicture src={item.imageUrl} className="-mt-1 mr-auto h-12 w-12" />}
           {showStepper ? (
             <NumberStepper
               size="md"

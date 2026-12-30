@@ -22,6 +22,7 @@ import { ArrowUpToLine, GripVertical } from "lucide-react";
 import toast from "react-hot-toast";
 import { reorderMenuItemsAction } from "@/app/(app)/(admin)/menu/actions";
 import Badge from "@/components/common/Badge";
+import ItemPicture from "@/components/common/ItemPicture";
 import type { CatalogItem } from "@/server/orders/queries";
 import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
@@ -111,11 +112,12 @@ function ArrangeCard({ item, isFirst, onMoveToTop }: ArrangeCardProps) {
         <span className="line-clamp-2 text-heading">{item.name}</span>
         {isDeal && <Badge variant="brand">Deal</Badge>}
       </div>
-      <div className="mt-0.5 flex min-w-0 flex-1 items-start">
+      <div className="mt-0.5 flex min-w-0 flex-1 items-start justify-between gap-2">
         <span className={cn("min-w-0 truncate text-body money", isDeal && "text-brand")}>
           {item.variants.length > 1 && <span className="font-normal text-muted">from </span>}
           {formatMoney(min)}
         </span>
+        <ItemPicture src={item.imageUrl} className="-my-1 h-7 w-7" />
       </div>
 
       <div className="mt-2 flex h-11 items-center justify-between gap-2">

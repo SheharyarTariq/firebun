@@ -46,6 +46,7 @@ export interface CatalogItem {
   name: string;
   kind: "single" | "deal";
   description: string | null;
+  imageUrl: string | null;
   isAvailable: boolean;
   variants: CatalogVariant[];
 }
@@ -105,6 +106,7 @@ export async function getPosCatalog(shopId: ShopId): Promise<CatalogCategory[]> 
           name: item.name,
           kind: item.kind,
           description: item.description,
+          imageUrl: item.imageUrl,
           isAvailable: item.isAvailable,
           variants: item.variants.map<CatalogVariant>((variant) => ({
             id: variant.id,

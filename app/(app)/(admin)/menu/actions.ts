@@ -21,6 +21,7 @@ import { getDb } from "@/db";
 import { inventoryItems } from "@/db/schema";
 import {
   addDealSlot,
+  addSuggestedImages,
   addVariant,
   copyRecipe,
   createCategory,
@@ -105,6 +106,15 @@ export async function updateMenuItemAction(
   return validatedAction(updateMenuItemSchema, input, async () => {
     await updateMenuItem(shopId, id, input);
     revalidateMenu();
+  });
+}
+
+export async function addSuggestedImagesAction(): Promise<ActionResult<{ count: number }>> {
+  const { shopId } = await requireShopAdmin();
+  return runAction(async () => {
+    const count = await addSuggestedImages(shopId);
+    revalidateMenu();
+    return { count };
   });
 }
 
