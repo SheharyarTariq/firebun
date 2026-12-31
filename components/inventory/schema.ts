@@ -120,3 +120,72 @@ export const lowStockLimitsSchema = yup.object({
     .max(500)
     .required(),
 });
+
+// ---------------------------------------------------------------------------
+
+export const productIdsSchema = yup.object({
+  productIds: yup
+    .array()
+    .of(yup.number().integer().positive().required())
+    .min(1, "Pick at least one product")
+    .max(300)
+    .required(),
+});
+
+// ---------------------------------------------------------------------------
+
+export interface BillLineInput {
+  itemId: number;
+  enteredQty: number;
+  enteredUnit: EntryUnit;
+  /** Rupees for the whole line, whichever way it was typed. */
+  totalCost: number;
+}
+
+export interface BillFormInput {
+  clientId: string;
+  supplier: string;
+  billDate: string;
+  note: string;
+  lines: BillLineInput[];
+}
+
+/** Longer than any bill seen so far; beyond it a phone form is the wrong tool anyway. */
+export const MAX_BILL_LINES = 100;
+
+export const billSchema = yup.object({
+  clientId: yup.string().uuid().required(),
+  supplier: yup.string().trim().max(80, "Keep it under 80 characters"),
+  billDate: yup
+    .string()
+    .required("Date is required")
+    .matches(/^\d{4}-\d{2}-\d{2}$/, "Pick a date"),
+  note: yup.string().trim().max(200, "Keep it under 200 characters"),
+  lines: yup
+    .array()
+    .of(
+      yup.object({
+        itemId: yup.number().integer().positive().required(),
+        enteredQty: requiredNumber("Quantity").positive("Must be more than 0").max(1_000_000, "Too much"),
+        enteredUnit: entryUnitRule,
+        totalCost: requiredNumber("Price").min(0, "Cannot be negative").max(99_999_999, "Too much"),
+      })
+    )
+    .min(1, "Add at least one item")
+    .max(MAX_BILL_LINES, `A bill holds up to ${MAX_BILL_LINES} items. Split it into two.`)
+    .required(),
+});
+
+// ---------------------------------------------------------------------------
+
+export interface SupplierFormInput {
+  name: string;
+  phone: string;
+  isActive?: boolean;
+}
+
+export const supplierSchema = yup.object({
+  name: yup.string().trim().required("Name is required").max(80, "Keep it under 80 characters"),
+  phone: yup.string().trim().max(30, "Keep it under 30 characters"),
+  isActive: yup.boolean().notRequired(),
+});

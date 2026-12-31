@@ -33,6 +33,10 @@ interface ItemFormSheetProps {
   onOpenChange: (open: boolean) => void;
   /** Present when editing. */
   item?: InventoryItem;
+  /** Adding only: what was typed in a search that found nothing. */
+  initialName?: string;
+  /** Adding only: runs instead of opening the new item's page (a bill being entered). */
+  onCreated?: (id: number) => void;
   /** Editing only: false once the item has movements (unit is then locked). */
   canChangeBaseUnit?: boolean;
   /** Editing only: what stands in the way of a delete or an archive, and what a delete costs. */
@@ -66,6 +70,8 @@ export default function ItemFormSheet({
   open,
   onOpenChange,
   item,
+  initialName = "",
+  onCreated,
   canChangeBaseUnit = true,
   deleteBlock,
 }: ItemFormSheetProps) {
@@ -73,7 +79,7 @@ export default function ItemFormSheet({
   const isEdit = Boolean(item);
   const [intent, setIntent] = useState<Intent | null>(null);
 
-  const [name, setName] = useState(item?.name ?? "");
+  const [name, setName] = useState(item?.name ?? initialName);
   const [baseUnit, setBaseUnit] = useState<BaseUnit>(item?.baseUnit ?? "pcs");
   const [displayUnit, setDisplayUnit] = useState<DisplayUnit>(item?.displayUnit ?? "pcs");
   const [threshold, setThreshold] = useState(
@@ -147,7 +153,9 @@ export default function ItemFormSheet({
       }
       toast.success(`${capsName(name)} ${item ? "updated" : "added"}`);
       onOpenChange(false);
-      if (!item && result.data) router.push(routes.ui.inventoryItemDetails(result.data.id));
+      if (item || !result.data) return;
+      if (onCreated) onCreated(result.data.id);
+      else router.push(routes.ui.inventoryItemDetails(result.data.id));
     });
   };
 

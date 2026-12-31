@@ -36,6 +36,8 @@ interface PosScreenProps {
   user: { name: string; role: ShopRole; shopId: number };
   /** Shop-local business date, shown in the header. */
   businessDateLabel: string;
+  /** The first-steps checklist, for the admin of a shop with an empty menu. */
+  setup?: React.ReactNode;
 }
 
 const ALL = "all";
@@ -52,7 +54,7 @@ function withAvailability(catalog: CatalogCategory[], patch: AvailabilityPatch):
   }));
 }
 
-export default function PosScreen({ catalog: serverCatalog, settings, user, businessDateLabel }: PosScreenProps) {
+export default function PosScreen({ catalog: serverCatalog, settings, user, businessDateLabel, setup }: PosScreenProps) {
   const [catalog, applyAvailability] = useOptimistic(serverCatalog, withAvailability);
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState<string>(ALL);
@@ -259,6 +261,8 @@ export default function PosScreen({ catalog: serverCatalog, settings, user, busi
             </p>
             <ArrangeGrid key={arrangeCategory.id} categoryId={arrangeCategory.id} items={arrangeCategory.items} />
           </>
+        ) : setup ? (
+          <div className="pt-2 lg:max-w-md">{setup}</div>
         ) : items.length === 0 ? (
           <EmptyState
             icon={ShoppingBag}

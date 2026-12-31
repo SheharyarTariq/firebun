@@ -55,9 +55,15 @@ export default async function PlatformShopPage({ params, searchParams }: PagePro
             Suspended — nobody from this shop can sign in.
           </Banner>
         )}
+        {shop.status === "pending" && (
+          <Banner tone="warning" compact>
+            Waiting for approval — nobody from this shop can sign in yet.
+          </Banner>
+        )}
         <p className="px-1 text-xs text-muted">
           On the platform since {formatDateTime(shop.createdAt)}
           {shop.phone ? ` · ${shop.phone}` : ""}
+          {shop.city || shop.area ? ` · ${[shop.area, shop.city].filter(Boolean).join(", ")}` : ""}
           {shop.address ? ` · ${shop.address}` : ""}
         </p>
         <PeriodNav preset={preset} range={range} today={today} />

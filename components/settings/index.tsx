@@ -8,6 +8,7 @@ import { updateSettingsAction } from "@/app/(app)/(admin)/settings/actions";
 import Button from "@/components/common/Button";
 import Card from "@/components/common/Card";
 import ConfirmSheet from "@/components/common/ConfirmSheet";
+import CityInput from "@/components/common/CityInput";
 import Input from "@/components/common/Input";
 import SectionHeading from "@/components/common/SectionHeading";
 import Select from "@/components/common/Select";
@@ -34,6 +35,8 @@ function toInput(f: FormState): SettingsFormInput {
     phone: f.phone || null,
     phone2: f.phone2 || null,
     address: f.address || null,
+    city: f.city || null,
+    area: f.area || null,
     receiptHeaderLines: f.headerLines.split("\n").map((l) => l.trim()).filter(Boolean),
     receiptFooter: f.footer,
     charsPerLine: Number(f.charsPerLine),
@@ -53,6 +56,8 @@ function fromSettings(s: Settings): FormState {
     phone: s.phone ?? "",
     phone2: s.phone2 ?? "",
     address: s.address ?? "",
+    city: s.city ?? "",
+    area: s.area ?? "",
     headerLines: s.receiptHeaderLines.join("\n"),
     footer: s.receiptFooter,
     charsPerLine: String(s.charsPerLine),
@@ -71,6 +76,8 @@ interface FormState {
   phone: string;
   phone2: string;
   address: string;
+  city: string;
+  area: string;
   headerLines: string;
   footer: string;
   charsPerLine: string;
@@ -170,6 +177,10 @@ export default function SettingsScreen({ settings }: SettingsScreenProps) {
             <Input label="Phone 2" type="tel" inputMode="tel" value={form.phone2} onChange={(e) => set("phone2", e.target.value)} error={errors.phone2} />
           </div>
           <Input label="Address" value={form.address} onChange={(e) => set("address", e.target.value)} error={errors.address} hint="Printed under the shop name." />
+          <div className="grid grid-cols-2 items-start gap-3 lg:max-w-md">
+            <CityInput value={form.city} onChange={(e) => set("city", e.target.value)} error={errors.city} />
+            <Input label="Area" caps value={form.area} onChange={(e) => set("area", e.target.value)} error={errors.area} />
+          </div>
         </Card>
 
         <Card className="space-y-4 [&>*]:max-w-xl">

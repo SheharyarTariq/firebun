@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { expenses } from "@/db/schema";
+import { catalogProducts, expenses, inventoryItems, suppliers } from "@/db/schema";
 import type { ShopId } from "@/server/auth/shop";
 import type { DateRange } from "@/utils/helper";
 
@@ -52,4 +52,40 @@ export async function sumExpenses(
       )
     );
   return Number(row?.total ?? 0);
+}
+
+/** Something bought as stock, by name, for spotting it in an expense. */
+export interface StockName {
+  kind: "item" | "supplier" | "product";
+  id: number;
+  name: string;
+}
+
+/**
+ * What the shop stocks, who it buys from, then the common list, in the order a match should be
+ * preferred. For admins only: staff cannot record stock bills, so there is nothing to offer them.
+ */
+export async function listStockNames(shopId: ShopId): Promise<StockName[]> {
+  const db = getDb();
+  const [items, sellers, products] = await Promise.all([
+    db
+      .select({ id: inventoryItems.id, name: inventoryItems.name })
+      .from(inventoryItems)
+      .where(and(eq(inventoryItems.shopId, shopId), eq(inventoryItems.isActive, true)))
+      .orderBy(asc(inventoryItems.name)),
+    db
+      .select({ id: suppliers.id, name: suppliers.name })
+      .from(suppliers)
+      .where(and(eq(suppliers.shopId, shopId), eq(suppliers.isActive, true))),
+    db
+      .select({ id: catalogProducts.id, name: catalogProducts.name })
+      .from(catalogProducts)
+      .where(eq(catalogProducts.isActive, true))
+      .orderBy(asc(catalogProducts.name)),
+  ]);
+  return [
+    ...items.map((r) => ({ kind: "item" as const, ...r })),
+    ...sellers.map((r) => ({ kind: "supplier" as const, ...r })),
+    ...products.map((r) => ({ kind: "product" as const, ...r })),
+  ];
 }

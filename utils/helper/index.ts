@@ -263,6 +263,13 @@ export function formatCostPerUnit(
   return `${formatMoneyExact(toNumber(costPerBase) * unitFactor(unit))} / ${unit}`;
 }
 
+/** "Rs 450 / kg" — in the unit people buy in, whichever way an item is shown. */
+export function formatPricePer(costPerBase: number, baseUnit: BaseUnit): string {
+  if (baseUnit === "g") return `${formatMoney(costPerBase * 1000)} / kg`;
+  if (baseUnit === "ml") return `${formatMoney(costPerBase * 1000)} / L`;
+  return `${formatMoneyExact(costPerBase)} / pc`;
+}
+
 // ---------------------------------------------------------------------------
 // Packs — an item may be bought/counted in its own pack (packet of 50, 5 kg bag)
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import {
   recipes,
 } from "./menu";
 import { orderItems, orders } from "./orders";
+import { purchaseBills, suppliers } from "./suppliers";
 import { users } from "./users";
 
 export const usersRelations = relations(users, ({ many }) => ({
@@ -85,12 +86,32 @@ export const inventoryPurchasesRelations = relations(
       fields: [inventoryPurchases.inventoryItemId],
       references: [inventoryItems.id],
     }),
+    bill: one(purchaseBills, {
+      fields: [inventoryPurchases.billId],
+      references: [purchaseBills.id],
+    }),
     createdByUser: one(users, {
       fields: [inventoryPurchases.createdBy],
       references: [users.id],
     }),
   })
 );
+
+export const suppliersRelations = relations(suppliers, ({ many }) => ({
+  bills: many(purchaseBills),
+}));
+
+export const purchaseBillsRelations = relations(purchaseBills, ({ one, many }) => ({
+  supplier: one(suppliers, {
+    fields: [purchaseBills.supplierId],
+    references: [suppliers.id],
+  }),
+  lines: many(inventoryPurchases),
+  createdByUser: one(users, {
+    fields: [purchaseBills.createdBy],
+    references: [users.id],
+  }),
+}));
 
 export const stockMovementsRelations = relations(stockMovements, ({ one }) => ({
   item: one(inventoryItems, {

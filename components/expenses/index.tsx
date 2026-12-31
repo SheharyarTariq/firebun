@@ -9,18 +9,20 @@ import PageHeader from "@/components/layout/page-header";
 import PageBody from "@/components/layout/page-body";
 import { EXPENSE_PRESETS, resolvePeriod, type DateRange, type PeriodPreset } from "@/utils/helper";
 import { routes } from "@/utils/routes";
-import ExpenseSheet from "./expense-sheet";
+import ExpenseSheet, { type StockContext } from "./expense-sheet";
 
 interface ExpensesShellProps {
   today: string;
   categories: string[];
   canAdd: boolean;
+  /** Admins only: what counts as stock, so food is not filed under expenses. */
+  stock?: StockContext;
   /** The list page, swapped (with its own loading state) when the period changes. */
   children: React.ReactNode;
 }
 
 /** Lives in the route layout: header, Add button and period chips stay put between periods. */
-export default function ExpensesShell({ today, categories, canAdd, children }: ExpensesShellProps) {
+export default function ExpensesShell({ today, categories, canAdd, stock, children }: ExpensesShellProps) {
   const router = useRouter();
   const params = useSearchParams();
   const { preset, range } = resolvePeriod(
@@ -65,7 +67,7 @@ export default function ExpensesShell({ today, categories, canAdd, children }: E
       </PageBody>
 
       {canAdd && (
-        <ExpenseSheet key={addKey} open={addOpen} onOpenChange={setAddOpen} categories={categories} today={today} canDelete={false} />
+        <ExpenseSheet key={addKey} open={addOpen} onOpenChange={setAddOpen} categories={categories} today={today} canDelete={false} stock={stock} />
       )}
     </>
   );

@@ -1,14 +1,7 @@
 import Card from "@/components/common/Card";
 import SectionHeading from "@/components/common/SectionHeading";
 import type { IngredientPurchase } from "@/server/platform/queries";
-import { formatMoney, formatMoneyExact, formatQty } from "@/utils/helper";
-
-/** "Rs 450 / kg" — the average paid, in the unit people buy in. */
-function perUnit(costPerBase: number, baseUnit: IngredientPurchase["baseUnit"]): string {
-  if (baseUnit === "g") return `${formatMoney(costPerBase * 1000)} / kg`;
-  if (baseUnit === "ml") return `${formatMoney(costPerBase * 1000)} / L`;
-  return `${formatMoneyExact(costPerBase)} / pc`;
-}
+import { formatMoney, formatPricePer, formatQty } from "@/utils/helper";
 
 /** What a shop bought in the period, one row per ingredient, biggest spend first. */
 export default function IngredientPurchases({ rows }: { rows: IngredientPurchase[] }) {
@@ -28,7 +21,7 @@ export default function IngredientPurchases({ rows }: { rows: IngredientPurchase
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{r.name}</span>
                 <span className="block truncate text-xs text-muted">
-                  {formatQty(r.quantity, r.baseUnit)} · {r.purchases} purchase{r.purchases === 1 ? "" : "s"} · avg {perUnit(r.averageUnitCost, r.baseUnit)}
+                  {formatQty(r.quantity, r.baseUnit)} · {r.purchases} purchase{r.purchases === 1 ? "" : "s"} · avg {formatPricePer(r.averageUnitCost, r.baseUnit)}
                   {r.suppliers.length > 0 ? ` · ${r.suppliers.join(", ")}` : ""}
                 </span>
               </span>

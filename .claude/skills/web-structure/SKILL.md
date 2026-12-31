@@ -54,10 +54,13 @@ app/
 ├── actions.ts                    # Global server actions (signOutAction)
 ├── auth/
 │   ├── sign-in/{page.tsx,actions.ts}
+│   ├── register/{page.tsx,actions.ts}  # A shop signs itself up (waits for approval)
 │   └── sign-out/route.ts         # Clears the session cookie
 ├── platform/                     # Super admin only (requireSuperAdmin): shops list, new shop, one shop
 │   ├── {layout,page,loading}.tsx, actions.ts
-│   └── shops/{new,[shop-id]}/page.tsx
+│   ├── shops/{new,[shop-id]}/page.tsx
+│   ├── products/page.tsx         # The common product list
+│   └── demand/{page.tsx,[product-id]/page.tsx}
 ├── (app)/                        # A shop's signed-in shell: bottom nav, requireShopUser()
 │   ├── layout.tsx
 │   ├── loading.tsx
@@ -69,7 +72,9 @@ app/
 │   └── (admin)/                  # requireShopAdmin() in layout.tsx; URLs have no "/admin" prefix
 │       ├── layout.tsx
 │       ├── inventory/{page.tsx,actions.ts}
-│       │   └── [item-id]/page.tsx
+│       │   ├── [item-id]/page.tsx
+│       │   ├── add/  to-buy/  suppliers/
+│       │   └── bills/{page.tsx,new/,[bill-id]/}
 │       ├── menu/{page.tsx,actions.ts}
 │       │   └── [item-id]/page.tsx
 │       ├── finance/page.tsx
@@ -138,7 +143,7 @@ the seed script import) starts with `import "server-only"`.
 ## `db/schema/` — one file per domain
 
 `_columns.ts` (shared builders: `id()`, `money()`, `quantity()`, `unitCost()`, timestamps),
-`users.ts`, `settings.ts`, `inventory.ts`, `menu.ts`, `orders.ts`, `expenses.ts`, `relations.ts`,
+`users.ts`, `settings.ts`, `catalog.ts`, `suppliers.ts`, `inventory.ts`, `menu.ts`, `orders.ts`, `expenses.ts`, `relations.ts`,
 `index.ts` (re-exports everything). Column keys are camelCase in TypeScript and snake_case in
 Postgres (`casing: "snake_case"`). Enum-like columns are `text({ enum: [...] })` plus a CHECK.
 
@@ -151,6 +156,7 @@ utils/
 ├── cn.ts                 # clsx + tailwind-merge
 ├── routes/index.ts       # All UI paths and the few API paths
 ├── helper/index.ts       # formatMoney, formatDateTime, businessDateFor, unit conversions
+├── buying/index.ts       # Buying rhythm, what-to-buy maths, price/recipe checks, name matching
 ├── food-images/index.ts  # Menu picture library + suggestFoodImage
 ├── validation/index.ts   # validateForm / validateAndSetErrors (yup)
 └── action-result.ts      # ActionResult<T>, ok(), fail()

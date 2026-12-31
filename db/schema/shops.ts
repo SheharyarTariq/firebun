@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, integer, pgTable, text } from "drizzle-orm/pg-core";
 import { createdAt, id } from "./_columns";
 
-export const SHOP_STATUSES = ["active", "suspended"] as const;
+export const SHOP_STATUSES = ["pending", "active", "suspended"] as const;
 export type ShopStatus = (typeof SHOP_STATUSES)[number];
 
 /**
@@ -11,7 +11,8 @@ export type ShopStatus = (typeof SHOP_STATUSES)[number];
  * filters on it (see `server/auth/shop.ts`). The shop's display name lives in
  * `settings.shop_name`, which its admin edits and the receipt already prints.
  *
- * A suspended shop's people cannot sign in or use a session they already have
+ * A shop that registered itself is `pending` until the super admin approves it. A pending or
+ * suspended shop's people cannot sign in or use a session they already have
  * (`getCurrentUser`); its data is kept untouched.
  */
 export const shops = pgTable(
@@ -19,9 +20,11 @@ export const shops = pgTable(
   {
     id: id(),
     status: text({ enum: SHOP_STATUSES }).notNull().default("active"),
+    /** Scrambled address a waiting shop registered from, to cap one sender; cleared on approval. */
+    registeredFrom: text(),
     createdAt: createdAt(),
   },
-  (t) => [check("shops_status_check", sql`${t.status} in ('active', 'suspended')`)]
+  (t) => [check("shops_status_check", sql`${t.status} in ('pending', 'active', 'suspended')`)]
 ).enableRLS();
 
 /**

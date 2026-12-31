@@ -32,7 +32,11 @@ export async function listMenu(shopId: ShopId) {
           variants: {
             orderBy: [asc(menuItemVariants.sortOrder), asc(menuItemVariants.id)],
             with: {
-              recipes: { columns: { id: true } },
+              // The amounts too, so the list can point out one that looks like a typing mistake.
+              recipes: {
+                columns: { id: true, quantity: true },
+                with: { inventoryItem: { columns: { name: true, baseUnit: true, packSize: true } } },
+              },
               dealSlots: { columns: { id: true } },
             },
           },

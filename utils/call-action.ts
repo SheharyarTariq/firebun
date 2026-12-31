@@ -1,4 +1,5 @@
 import { fail, type ActionResult } from "@/utils/action-result";
+import { nudgeRefresh } from "@/utils/refresh-nudge";
 
 export const OFFLINE_ERROR = "No connection. Check the internet and try again — nothing was saved.";
 export const UNREACHABLE_ERROR = "Could not reach the server. Check the connection and try again.";
@@ -15,7 +16,9 @@ export async function callAction<T>(
   messages: { offline?: string; unreachable?: string } = {}
 ): Promise<ActionResult<T>> {
   try {
-    return await call;
+    const result = await call;
+    nudgeRefresh();
+    return result;
   } catch (error) {
     console.error("[action:client]", error);
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;

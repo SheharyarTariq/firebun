@@ -62,7 +62,8 @@ Use `routes.ui.*` in `<Link href>`, `router.push()` and `redirect()`.
   Signatures start with `shopId: ShopId` (or take a `ShopUser`); every statement filters on it
   (`and(eq(t.id, id), eq(t.shopId, shopId))`), and every insert stamps it. A new shop-owned table
   gets `shopId: shopRef()`, a `unique (shop_id, id)` if anything points at it, and two-column
-  foreign keys to its parents. See `server/auth/shop.ts` and the Tenancy section of CLAUDE.md.
+  foreign keys to its parents. The one exception is `catalog_products` (the common product list):
+  shops read it, only `requireSuperAdmin` actions write it. See `server/auth/shop.ts` and the Tenancy section of CLAUDE.md.
 - Wrap per-request reads that several components share in React `cache()`.
 - Filters come from `searchParams` (a Promise in Next 16): `const { from } = await searchParams`.
 - Money and quantity columns use `numeric(..., { mode: "number" })`, so they arrive as numbers.

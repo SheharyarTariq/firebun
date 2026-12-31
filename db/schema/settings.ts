@@ -22,6 +22,9 @@ export const settings = pgTable(
     phone: text(),
     phone2: text(),
     address: text(),
+    /** Where the shop is, apart from the printed address: "LAHORE", "JOHAR TOWN". */
+    city: text(),
+    area: text(),
 
     defaultDeliveryCharge: money().notNull().default(50),
     /** 0 means staff cannot give discounts at all. */

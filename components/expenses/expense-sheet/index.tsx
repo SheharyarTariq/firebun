@@ -1,19 +1,30 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Boxes, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { createExpenseAction, deleteExpenseAction, updateExpenseAction } from "@/app/(app)/expenses/actions";
+import { addProductsAction } from "@/app/(app)/(admin)/inventory/actions";
+import Banner from "@/components/common/Banner";
 import BottomSheet from "@/components/common/BottomSheet";
 import Button from "@/components/common/Button";
 import Chips from "@/components/common/Chips";
 import ConfirmSheet from "@/components/common/ConfirmSheet";
 import Input from "@/components/common/Input";
-import type { ExpenseRow } from "@/server/expenses/queries";
+import { useBillDraft } from "@/components/inventory/bill-form/draft-store";
+import type { ExpenseRow, StockName } from "@/server/expenses/queries";
+import { matchStockName } from "@/utils/buying";
 import { callAction } from "@/utils/call-action";
-import { formatMoney, parseNumberInput } from "@/utils/helper";
+import { formatMoney, parseNumberInput, toIsoDate } from "@/utils/helper";
+import { routes } from "@/utils/routes";
 import { validateAndSetErrors } from "@/utils/validation";
 import { expenseSchema, type ExpenseFormInput } from "../schema";
+
+export interface StockContext {
+  shopId: number;
+  names: StockName[];
+}
 
 interface ExpenseSheetProps {
   open: boolean;
@@ -22,12 +33,15 @@ interface ExpenseSheetProps {
   categories: string[];
   today: string;
   canDelete: boolean;
+  /** New expenses by an admin: offers to record something that is stock as a stock bill. */
+  stock?: StockContext;
 }
 
 const OTHER = "__other__";
 
 /** Parents remount this with a new `key` per open so the form starts fresh. */
-export default function ExpenseSheet({ open, onOpenChange, expense, categories, today, canDelete }: ExpenseSheetProps) {
+export default function ExpenseSheet({ open, onOpenChange, expense, categories, today, canDelete, stock }: ExpenseSheetProps) {
+  const router = useRouter();
   const isEdit = Boolean(expense);
   const initialCategory = expense?.category ?? "";
   const [categoryChip, setCategoryChip] = useState<string>(
@@ -48,6 +62,38 @@ export default function ExpenseSheet({ open, onOpenChange, expense, categories, 
   };
 
   const category = categoryChip === OTHER ? customCategory : categoryChip;
+
+  const stockMatch = stock && !isEdit ? matchStockName({ category, description }, stock.names) : null;
+
+  /** Carries what was typed over to a stock bill; nothing is saved until that bill is. */
+  const recordAsStock = (match: StockName, { shopId }: StockContext) => {
+    startTransition(async () => {
+      let itemId = match.kind === "item" ? match.id : null;
+      if (match.kind === "product") {
+        const result = await callAction(addProductsAction([match.id]));
+        if (!result.ok) {
+          toast.error(result.error);
+          return;
+        }
+        // Already on the shelf under the shop's own name counts just as well.
+        const [mine] = result.data.already;
+        if (result.data.added.length === 0 && mine && !mine.isActive) {
+          toast.error(`${mine.name} is archived in your inventory. Turn it back on first.`);
+          return;
+        }
+        itemId = result.data.added[0]?.id ?? mine?.id ?? null;
+      }
+      const draft = useBillDraft.getState();
+      draft.bindShop(shopId);
+      // A bill already being typed keeps its own date and supplier.
+      const untouched = useBillDraft.getState().lines.length === 0;
+      if (untouched) draft.set({ billDate: date === toIsoDate() ? null : date, paperTotal: amount });
+      if (match.kind === "supplier" && untouched) draft.set({ supplier: match.name });
+      if (itemId !== null) draft.addItems([{ itemId, price: amount }]);
+      onOpenChange(false);
+      router.push(routes.ui.newBill);
+    });
+  };
 
   const handleSubmit = async () => {
     const values: ExpenseFormInput = { category, amount: parseNumberInput(amount), description, expenseDate: date };
@@ -161,6 +207,16 @@ export default function ExpenseSheet({ open, onOpenChange, expense, categories, 
           }}
           error={errors.description}
         />
+        {stock && stockMatch && (
+          <Banner
+            tone="brand"
+            icon={<Boxes className="h-5 w-5" />}
+            title={stockMatch.kind === "supplier" ? `Did you buy stock from ${stockMatch.name}?` : `Is this ${stockMatch.name}?`}
+            onClick={() => recordAsStock(stockMatch, stock)}
+          >
+            Record it as a stock bill instead, so it counts in your stock and ingredient costs.
+          </Banner>
+        )}
         <Input
           label="Date"
           type="date"

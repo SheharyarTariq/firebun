@@ -20,13 +20,11 @@ import {
   unitCost,
   updatedAt,
 } from "./_columns";
+import { BASE_UNITS, DISPLAY_UNITS, ENTRY_UNITS } from "./_units";
+import { catalogProducts } from "./catalog";
 import { shopRef } from "./shops";
+import { purchaseBills } from "./suppliers";
 import { users } from "./users";
-
-export const BASE_UNITS = ["g", "ml", "pcs"] as const;
-export const DISPLAY_UNITS = ["kg", "g", "L", "ml", "pcs"] as const;
-/** Units a quantity can be typed in: display units plus the item's own pack. */
-export const ENTRY_UNITS = [...DISPLAY_UNITS, "pack"] as const;
 
 export const inventoryItems = pgTable(
   "inventory_items",
@@ -49,6 +47,14 @@ export const inventoryItems = pgTable(
     /** Moving-average cost per base unit; null until the first costed movement. */
     avgCost: unitCost(),
     isActive: boolean().notNull().default(true),
+    /**
+     * Which product of the common list this is; null for an item the shop typed itself and
+     * nobody has matched yet. It only says "these are the same thing" across shops: the item's
+     * own name, units, stock and cost never follow it.
+     */
+    catalogProductId: integer().references(() => catalogProducts.id, { onDelete: "set null" }),
+    /** The super admin looked at this unmatched item and left it out of the common list. */
+    catalogSkipped: boolean().notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -58,6 +64,7 @@ export const inventoryItems = pgTable(
     index("inventory_items_active_name_idx").on(t.shopId, t.isActive, t.name),
     /** One item per name in a shop. Names are stored in capitals (`capsName`), so this is case-blind. */
     uniqueIndex("inventory_items_shop_name_idx").on(t.shopId, t.name),
+    index("inventory_items_catalog_idx").on(t.catalogProductId),
     check("inventory_items_base_unit_check", sql`${t.baseUnit} in ('g', 'ml', 'pcs')`),
     check(
       "inventory_items_display_unit_check",
@@ -77,6 +84,8 @@ export const inventoryPurchases = pgTable(
     id: id(),
     shopId: shopRef(),
     inventoryItemId: integer().notNull(),
+    /** The bill it was entered on; null for purchases from before bills existed. */
+    billId: integer(),
     /** What the owner typed: 5 kg, or 2 packs */
     enteredQty: quantity().notNull(),
     enteredUnit: text({ enum: ENTRY_UNITS }).notNull(),
@@ -86,6 +95,7 @@ export const inventoryPurchases = pgTable(
     quantityBase: quantity().notNull(),
     unitCost: unitCost().notNull(),
     totalCost: money().notNull(),
+    /** The supplier's name when it was bought — what reports and the CSV read, like an order line's snapshot. */
     supplier: text(),
     note: text(),
     /** Shop-local calendar date, for period reports. */
@@ -105,7 +115,13 @@ export const inventoryPurchases = pgTable(
       columns: [t.shopId, t.inventoryItemId],
       foreignColumns: [inventoryItems.shopId, inventoryItems.id],
     }).onDelete("restrict"),
+    foreignKey({
+      name: "inventory_purchases_bill_fk",
+      columns: [t.shopId, t.billId],
+      foreignColumns: [purchaseBills.shopId, purchaseBills.id],
+    }).onDelete("restrict"),
     index("inventory_purchases_date_idx").on(t.shopId, t.purchaseDate),
+    index("inventory_purchases_bill_idx").on(t.billId),
     index("inventory_purchases_item_time_idx").on(t.inventoryItemId, t.purchasedAt),
     check("inventory_purchases_qty_check", sql`${t.quantityBase} > 0`),
     check("inventory_purchases_cost_check", sql`${t.totalCost} >= 0`),

@@ -5,6 +5,8 @@ export interface SettingsFormInput {
   phone: string | null;
   phone2: string | null;
   address: string | null;
+  city: string | null;
+  area: string | null;
   receiptHeaderLines: string[];
   receiptFooter: string;
   charsPerLine: number;
@@ -24,6 +26,8 @@ export const settingsSchema = yup.object({
   phone: yup.string().trim().max(30).nullable().notRequired(),
   phone2: yup.string().trim().max(30).nullable().notRequired(),
   address: yup.string().trim().max(120, "Keep it under 120 characters").nullable().notRequired(),
+  city: yup.string().trim().max(40, "Keep it under 40 characters").nullable().notRequired(),
+  area: yup.string().trim().max(60, "Keep it under 60 characters").nullable().notRequired(),
   receiptHeaderLines: yup.array().of(yup.string().trim().max(48, "Keep each line under 48 characters").required()).max(4).required(),
   receiptFooter: yup.string().trim().max(120, "Keep it under 120 characters").required(),
   charsPerLine: num("Characters per line").oneOf([32, 42, 48], "Pick 32, 42 or 48").required(),
