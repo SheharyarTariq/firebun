@@ -36,6 +36,10 @@ Tokens are declared in `app/globals.css` (`@theme inline`) and used by name:
 
 Never hard-code hex colours in components; add a token if one is missing.
 
+`cn` treats the custom sizes (`text-label`, `text-body`, `text-title`…) as colours: with a text
+colour in the same call one of the two disappears. Where both matter, write the size as
+`text-[length:var(--text-label)]`, as `Button` does.
+
 ---
 
 ## 2. Mobile-first rules (the app runs on Android phones at a counter)

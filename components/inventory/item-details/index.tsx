@@ -194,7 +194,8 @@ export default function ItemDetails({ details }: ItemDetailsProps) {
         open={sheet === "purchase"}
         onOpenChange={(open) => setSheet(open ? "purchase" : null)}
         item={item}
-        suppliers={[...new Set(purchases.map((p) => p.supplier).filter((n): n is string => Boolean(n)))]}
+        suppliers={details.suppliers.map((s) => s.name)}
+        last={purchases.find((p) => !p.voidedAt && p.totalCost > 0) ?? null}
       />
       <StockCountSheet
         key={`count-${sheetKey}`}

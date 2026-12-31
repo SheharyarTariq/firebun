@@ -1,6 +1,7 @@
 /**
  * Idempotent seed for the first shop (Fire Bun): its admin, its settings row, the printed menu
- * and starting inventory — plus the platform's super admin when SEED_SUPER_ADMIN_* is set.
+ * and starting inventory — plus the platform's super admin when SEED_SUPER_ADMIN_* is set and
+ * the common product list while that is empty.
  * Run with `npm run db:seed` after `npm run db:migrate`. Shops created later from /platform
  * start empty; nothing here runs for them.
  *
@@ -8,12 +9,13 @@
  * marked server-only and cannot be imported from a plain Node script.
  */
 import { config as loadEnv } from "dotenv";
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { hashPassword } from "@/server/auth/password";
-import { capsName, DEFAULT_SIZE, slugify, toBaseQty } from "@/utils/helper";
+import { capsName, DEFAULT_SIZE, slugify, toBaseQty, type BaseUnit, type DisplayUnit } from "@/utils/helper";
 import { createPgPool } from "./pool";
 import * as schema from "./schema";
+import { CATALOG_PRODUCTS } from "./seed-data/catalog";
 import { INVENTORY_ITEMS } from "./seed-data/inventory";
 import {
   DEALS,
@@ -305,6 +307,50 @@ async function seedInventory(db: Db["db"], shopId: number) {
   console.log(`• inventory: seeded ${INVENTORY_ITEMS.length} items with opening stock`);
 }
 
+const baseUnitOf = (unit: DisplayUnit): BaseUnit => (unit === "kg" || unit === "g" ? "g" : unit === "L" || unit === "ml" ? "ml" : "pcs");
+
+/**
+ * The common product list, only while it is empty: after that it is the super admin's, and a
+ * product they hid or renamed must not come back. Items shops already have under exactly the
+ * same name and unit are matched to it; nothing else about those items changes.
+ */
+async function seedCatalog(db: Db["db"]) {
+  const [{ value: products }] = await db.select({ value: count() }).from(schema.catalogProducts);
+  if (products > 0) {
+    console.log("• product list: already present, skipping");
+    return;
+  }
+  const linked = await db.transaction(async (tx) => {
+    await tx.insert(schema.catalogProducts).values(
+      CATALOG_PRODUCTS.map((p) => {
+        const baseUnit = baseUnitOf(p.unit);
+        return {
+          name: capsName(p.name),
+          brand: p.brand ?? null,
+          category: p.category,
+          baseUnit,
+          displayUnit: p.unit,
+          packSize: p.packSize === undefined ? null : round3(toBaseQty(p.packSize, p.unit, baseUnit)),
+          packLabel: p.packLabel ?? null,
+        };
+      })
+    );
+    return tx
+      .update(schema.inventoryItems)
+      .set({ catalogProductId: schema.catalogProducts.id })
+      .from(schema.catalogProducts)
+      .where(
+        and(
+          isNull(schema.inventoryItems.catalogProductId),
+          eq(schema.inventoryItems.name, schema.catalogProducts.name),
+          eq(schema.inventoryItems.baseUnit, schema.catalogProducts.baseUnit)
+        )
+      )
+      .returning({ id: schema.inventoryItems.id });
+  });
+  console.log(`• product list: added ${CATALOG_PRODUCTS.length} products, matched ${linked.length} items shops already had`);
+}
+
 async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) {
@@ -319,6 +365,7 @@ async function main() {
     await seedSettings(db, shopId);
     await seedMenu(db, shopId);
     await seedInventory(db, shopId);
+    await seedCatalog(db);
 
     const [settingsRow] = await db
       .select({ shopName: schema.settings.shopName })

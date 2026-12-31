@@ -39,7 +39,7 @@ npm run lint         # ESLint (flat config)
 npm run typecheck    # tsc --noEmit
 npm run db:generate -- --name <change>   # drizzle-kit: write drizzle/NNNN_<change>.sql from db/schema (always pass --name)
 npm run db:migrate   # apply migrations (needs DIRECT_URL / DATABASE_URL in .env.local)
-npm run db:seed      # shop 1's admin (admin@gmail.com / Admin@123 unless SEED_ADMIN_* set), settings, printed menu, stock; the super admin only when SEED_SUPER_ADMIN_* is set
+npm run db:seed      # the common product list (only while empty); shop 1's admin (admin@gmail.com / Admin@123 unless SEED_ADMIN_* set), settings, printed menu, stock; the super admin only when SEED_SUPER_ADMIN_* is set
 npm run db:studio    # Drizzle Studio
 ```
 
@@ -95,6 +95,24 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
   data: no menu, stock, order or staff changes. The shop page reuses `getFinanceReport` and
   `FinanceReportView` (`tabLinks={false}`). New shops start empty. `config.appName` is the
   platform's name (sign-in, tab titles, install name); a shop's own name is `settings.shopName`.
+- **Common product list** (`catalog_products`, `server/catalog/`): the only business table without
+  `shop_id`. Shops read it, only `requireSuperAdmin` actions write it. `inventory_items` points at
+  it with `catalog_product_id` (SET NULL), matched automatically on the same name **and** base
+  unit, otherwise by the super admin at `/platform/products` ("Added by shops": add, match, skip).
+  Matching writes only `catalog_product_id` / `catalog_skipped`; a shop's names, units, stock, costs
+  and recipes never move, and one shop's own item is never shown to another shop. A product's unit
+  locks once an item uses it. Lock order is **product before item** (`findProductByName` and
+  `addProductsToShop` hold the product `for share`), or matching and editing deadlock.
+- **Demand** (`/platform/demand`, `server/platform/demand.ts`): purchases across shops by product,
+  with city filter and a page per product (each shop's usual amount, price, next expected buy,
+  call/WhatsApp). Unmatched items are listed apart so totals always equal the shops' purchases.
+  Never put a shop's income, profit or customers there.
+- **Joining**: the super admin creates shops (`createShop`, active) or a shop registers itself at
+  `/auth/register` (`registerShop`, status `pending`): it cannot sign in until approved on
+  `/platform`, and Reject deletes only a shop still `pending`. Limits, under an advisory lock: 50
+  waiting in all, 5 per sender (`shops.registered_from`, an HMAC of the address, cleared on
+  approval), plus a hidden trap field. An empty shop sees `components/setup-checklist`.
+  `settings.city` / `area` are saved through `capsName`.
 - **Reads/writes**: Server Components → `server/<feature>/queries.ts`; Client → Server Actions in
   `app/.../actions.ts` → `server/<feature>/service.ts`, wrapped with `validatedAction`/`runAction`
   from `server/run-action.ts`. See the `web-api-patterns` skill.
@@ -104,6 +122,18 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
   Quantities can be typed in display units or in the item's optional pack (`pack_size` in base
   units + `pack_label`); helpers `entryUnitOptions` / `entryQtyToBase` in `utils/helper`. There is
   no "opening stock" form: starting stock is entered with Count (no cost) or Purchase.
+- **Stock bills and suppliers**: `recordBill` saves a whole bill or nothing, locks items in id
+  order and shares its line function with `recordPurchase`. `client_id` makes a retry save once; a
+  retry whose contents **changed** is refused rather than reported as saved. The supplier's name
+  stays on each purchase line because Finance and the CSV read it. `deleteBill` replays each item
+  with `recomputeItem`; suppliers with bills are hidden, not deleted. The unfinished bill lives in
+  `components/inventory/bill-form/draft-store` (localStorage, per shop, like the cart).
+- **What to buy** (`server/inventory/to-buy.ts` + `planPurchase` in `utils/buying`): items sold
+  through recipes go by average use over the last 14 open days (counted from the item's first
+  sale) for the rest of today plus N days; others by buying rhythm; anything at its low-stock
+  limit is always topped up to it. Too little history is said, not guessed.
+- **Warnings never block** (`utils/buying`): price 1.4× off last time, a recipe line over 1 kg/1 L
+  or 10 packs, and an expense that names stock ("Record as stock bill"; admins only).
 - **Deleting records** (admin only, every rule lives in the service): purchases and manual
   ledger rows always; inventory items unless a recipe uses them or orders consumed them
   (→ archive); menu items unless a deal offers one of their sizes (→ hide); **sizes always, unless a
@@ -146,6 +176,8 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
   "Archive instead" appears only once nothing blocks it, and the "In use" toggle opens that same
   sheet rather than staging a save the server would refuse. Deleting an item also deletes its
   purchases, which changes past finance reports, so the confirmation names the rupees.
+- **No website switch**: there is no public menu page, so `show_on_public_menu` has no toggle; the
+  saved value is passed through unchanged.
 - **Menu**: `server/menu/service.ts` owns categories (reorder renumbers 0..n-1), items (slug
   auto-unique), variants (≥1 active size; delete blocked only by a deal, never by past orders), recipes
   (upsert per variant+ingredient, `copyRecipe` between sizes) and deal slots/options (single-kind
@@ -254,6 +286,8 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
 - **Client → action calls**: always `await callAction(someAction(...))` (`utils/call-action.ts`)
   inside `startTransition`; it turns offline/network failures into `{ ok: false }` toasts.
   `runAction` on the server does the same for unexpected errors (logged, generic message).
+  It also calls `nudgeRefresh()` (`utils/refresh-nudge`): React can miss the wake-up of the refresh
+  after an action and leave the old list on screen for seconds. Keep it until Next fixes that.
 - **Loading & shells**: every route has a `loading.tsx` built from `PageSkeleton`
   (`components/layout/page-skeleton`) so the dark header never blanks. Finance and Expenses put
   their header + period picker in a route `layout.tsx` (client shell reads `useSearchParams`,
@@ -270,6 +304,9 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
   `/offline` and `/sw.js` bypass the auth proxy.
 - **Colour**: brand yellow/orange are fills only; brand-coloured text on light surfaces uses
   `text-brand-text`. Tokens are tuned for WCAG AA (`--muted`, `--danger`, `--success`).
+- **`cn` drops custom text sizes**: tailwind-merge reads `text-label`, `text-body`, `text-title`…
+  as colours, so a size and a colour in one `cn()` cancel each other. Fixing `utils/cn.ts` resizes
+  text on every screen (owner's decision, not made); `Button` uses `text-[length:var(--text-label)]`.
 - **Lint rules to respect**: no `setState` inside effects; no `Date.now()`/impure calls during
   render (compute on the server or in handlers).
 - **Sheets with forms**: initialise state once; the parent remounts the sheet with a new `key` on

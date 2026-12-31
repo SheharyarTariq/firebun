@@ -9,6 +9,7 @@ import Chips from "@/components/common/Chips";
 import Input from "@/components/common/Input";
 import Select from "@/components/common/Select";
 import type { InventoryItem } from "@/db/schema";
+import type { LastPurchase } from "@/server/inventory/bills";
 import { callAction } from "@/utils/call-action";
 import {
   entryQtyToBase,
@@ -22,20 +23,23 @@ import {
   type EntryUnit,
 } from "@/utils/helper";
 import { validateAndSetErrors } from "@/utils/validation";
+import PriceCheck from "../price-check";
 import { purchaseSchema, type PurchaseFormInput } from "../schema";
 
 interface PurchaseSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   item: InventoryItem;
-  /** Suppliers used before for this item, offered as suggestions. */
+  /** The shop's suppliers, offered as suggestions. */
   suppliers?: string[];
+  /** What it cost last time, to question a price that is far off. */
+  last?: LastPurchase | null;
 }
 
 type PriceMode = "unit" | "total";
 
 /** Parents remount this with a new `key` on each open so the form starts empty. */
-export default function PurchaseSheet({ open, onOpenChange, item, suppliers = [] }: PurchaseSheetProps) {
+export default function PurchaseSheet({ open, onOpenChange, item, suppliers = [], last = null }: PurchaseSheetProps) {
   const supplierListId = useId();
   const unitOptions = entryUnitOptions(item);
   const [qty, setQty] = useState("");
@@ -167,6 +171,7 @@ export default function PurchaseSheet({ open, onOpenChange, item, suppliers = []
             )}
           </dl>
         )}
+        <PriceCheck unitCost={showPreview ? perBase : null} last={last} displayUnit={item.displayUnit} />
 
         <Input
           label="Supplier (optional)"

@@ -5,7 +5,7 @@ import { routes } from "@/utils/routes";
 
 /**
  * Optimistic auth check: reads the session cookie (no database) and redirects
- * signed-out users to sign-in, signed-in users away from sign-in. The real checks live
+ * signed-out users to sign-in, signed-in users away from sign-in and registration. The real checks live
  * in server/auth/dal.ts and run inside every page and Server Action.
  */
 // /offline is the service worker's fallback page and must load without a session.
@@ -25,7 +25,7 @@ export async function proxy(request: NextRequest) {
   }
 
   // Each role has its own home: the super admin's is the platform, everyone else's the counter.
-  if (session && (pathname === routes.ui.signIn || pathname === routes.ui.indexRoute)) {
+  if (session && (pathname === routes.ui.signIn || pathname === routes.ui.register || pathname === routes.ui.indexRoute)) {
     return NextResponse.redirect(new URL(routes.ui.homeFor(session.role), request.nextUrl));
   }
 

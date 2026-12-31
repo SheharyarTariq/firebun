@@ -2,28 +2,40 @@
 
 import { revalidatePath } from "next/cache";
 import {
+  billSchema,
   inventoryItemSchema,
   lowStockLimitsSchema,
+  productIdsSchema,
   purchaseSchema,
   stockCountSchema,
+  supplierSchema,
   wastageSchema,
+  type BillFormInput,
   type InventoryItemFormInput,
   type LowStockLimitsFormInput,
   type PurchaseFormInput,
   type StockCountFormInput,
+  type SupplierFormInput,
   type WastageFormInput,
 } from "@/components/inventory/schema";
 import { requireShopAdmin } from "@/server/auth/dal";
+import { addProductsToShop, type AddedProducts } from "@/server/catalog/service";
 import {
   createItem,
+  createSupplier,
+  deleteBill,
   deleteInventoryItem,
   deleteMovement,
   deletePurchase,
+  deleteSupplier,
+  recordBill,
   recordPurchase,
   recordWastage,
   setLowStockLimits,
   setStockCount,
   updateItem,
+  updateSupplier,
+  type BillResult,
 } from "@/server/inventory/service";
 import { runAction, validatedAction } from "@/server/run-action";
 import type { ActionResult } from "@/utils/action-result";
@@ -120,6 +132,52 @@ export async function setLowStockLimitsAction(input: LowStockLimitsFormInput): P
   const { shopId } = await requireShopAdmin();
   return validatedAction(lowStockLimitsSchema, input, async () => {
     await setLowStockLimits(shopId, input.limits);
+    revalidateInventory();
+  });
+}
+
+export async function addProductsAction(
+  productIds: number[]
+): Promise<ActionResult<AddedProducts>> {
+  const { shopId } = await requireShopAdmin();
+  return validatedAction(productIdsSchema, { productIds }, async () => {
+    const result = await addProductsToShop(shopId, productIds);
+    revalidateInventory();
+    return result;
+  });
+}
+
+export async function recordBillAction(input: BillFormInput): Promise<ActionResult<BillResult>> {
+  const user = await requireShopAdmin();
+  return validatedAction(billSchema, input, async () => {
+    const result = await recordBill(user.shopId, input, user.id);
+    revalidateInventory();
+    return result;
+  });
+}
+
+export async function deleteBillAction(billId: number): Promise<ActionResult<{ lines: number }>> {
+  const { shopId } = await requireShopAdmin();
+  return runAction(async () => {
+    const result = await deleteBill(shopId, billId);
+    revalidateInventory();
+    return result;
+  });
+}
+
+export async function saveSupplierAction(id: number | null, input: SupplierFormInput): Promise<ActionResult<void>> {
+  const { shopId } = await requireShopAdmin();
+  return validatedAction(supplierSchema, input, async () => {
+    if (id === null) await createSupplier(shopId, input);
+    else await updateSupplier(shopId, id, input);
+    revalidateInventory();
+  });
+}
+
+export async function deleteSupplierAction(id: number): Promise<ActionResult<void>> {
+  const { shopId } = await requireShopAdmin();
+  return runAction(async () => {
+    await deleteSupplier(shopId, id);
     revalidateInventory();
   });
 }

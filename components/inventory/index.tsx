@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BellRing, Boxes, Plus, Search } from "lucide-react";
+import { BellRing, Boxes, Plus, ReceiptText, Search, ShoppingBasket } from "lucide-react";
 import Badge from "@/components/common/Badge";
 import Banner from "@/components/common/Banner";
 import Button from "@/components/common/Button";
 import Chips from "@/components/common/Chips";
 import EmptyState from "@/components/common/EmptyState";
 import Input from "@/components/common/Input";
+import LinkButton from "@/components/common/LinkButton";
 import ListRow from "@/components/common/ListRow";
 import Card from "@/components/common/Card";
 import PageHeader from "@/components/layout/page-header";
@@ -17,7 +18,6 @@ import type { InventoryListItem } from "@/server/inventory/queries";
 import { cn } from "@/utils/cn";
 import { describePack, formatQty } from "@/utils/helper";
 import { routes } from "@/utils/routes";
-import ItemFormSheet from "./item-form-sheet";
 import LimitsSheet from "./limits-sheet";
 
 type Filter = "all" | "needed" | "inactive";
@@ -29,20 +29,13 @@ interface InventoryScreenProps {
 export default function InventoryScreen({ items }: InventoryScreenProps) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [createOpen, setCreateOpen] = useState(false);
   const [limitsOpen, setLimitsOpen] = useState(false);
-  // Incremented on every open so the create form remounts empty.
-  const [createKey, setCreateKey] = useState(0);
+  // Incremented on every open so the form remounts with what is saved now.
   const [limitsKey, setLimitsKey] = useState(0);
 
   const openLimits = () => {
     setLimitsKey((k) => k + 1);
     setLimitsOpen(true);
-  };
-
-  const openCreate = () => {
-    setCreateKey((k) => k + 1);
-    setCreateOpen(true);
   };
 
   const activeItems = items.filter((i) => i.isActive);
@@ -84,14 +77,24 @@ export default function InventoryScreen({ items }: InventoryScreenProps) {
                 <BellRing className="h-4 w-4" />
               </Button>
             )}
-            <Button size="sm" startIcon={<Plus className="h-4 w-4" />} onClick={openCreate}>
+            <LinkButton href={routes.ui.inventoryAdd} size="sm" startIcon={<Plus className="h-4 w-4" />}>
               Add
-            </Button>
+            </LinkButton>
           </>
         }
       />
 
       <PageBody gap={3}>
+        {activeCount > 0 && (
+          <div className="grid grid-cols-2 gap-2 lg:max-w-md">
+            <LinkButton href={routes.ui.bills} variant="outline" size="lg" className="px-3" startIcon={<ReceiptText className="h-5 w-5" />}>
+              Stock bills
+            </LinkButton>
+            <LinkButton href={routes.ui.toBuy} variant="outline" size="lg" className="px-3" startIcon={<ShoppingBasket className="h-5 w-5" />}>
+              What to buy
+            </LinkButton>
+          </div>
+        )}
         <Input
           type="search"
           placeholder="Search items"
@@ -123,14 +126,14 @@ export default function InventoryScreen({ items }: InventoryScreenProps) {
             title={items.length === 0 ? "No inventory yet" : "Nothing matches"}
             description={
               items.length === 0
-                ? "Add ingredients, packaging and drinks. Each item tracks its own stock and low-stock limit."
+                ? "Tick the ingredients, packaging and drinks you buy. Each item then tracks its own stock and low-stock limit."
                 : "Try a different search or filter."
             }
             action={
               items.length === 0 ? (
-                <Button startIcon={<Plus className="h-4 w-4" />} onClick={openCreate}>
-                  Add first item
-                </Button>
+                <LinkButton href={routes.ui.inventoryAdd} startIcon={<Plus className="h-4 w-4" />}>
+                  Choose your items
+                </LinkButton>
               ) : undefined
             }
           />
@@ -143,7 +146,6 @@ export default function InventoryScreen({ items }: InventoryScreenProps) {
         )}
       </PageBody>
 
-      <ItemFormSheet key={`create-${createKey}`} open={createOpen} onOpenChange={setCreateOpen} />
       <LimitsSheet key={`limits-${limitsKey}`} open={limitsOpen} onOpenChange={setLimitsOpen} items={activeItems} />
     </>
   );

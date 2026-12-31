@@ -10,6 +10,7 @@ import Button from "@/components/common/Button";
 import Input from "@/components/common/Input";
 import Select from "@/components/common/Select";
 import type { InventoryChoice, RecipeLine, VariantFull } from "@/server/menu/queries";
+import { unusualServing } from "@/utils/buying";
 import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
 import { entryQtyToBase, type EntryUnit, entryUnitOptions, formatCostPerUnit, formatMoney, formatQty, fromBaseQty, isDefaultSize, parseNumberInput } from "@/utils/helper";
@@ -241,6 +242,13 @@ export default function IngredientSheet({
               = {formatQty(qtyBase, selected.baseUnit)} per serving
               {lineCost !== null && ` · about ${formatMoney(lineCost)}`}
             </p>
+          )}
+
+          {unusualServing(selected, qtyBase) && (
+            <Banner tone="warning" compact role="status">
+              That is {formatQty(qtyBase, selected.baseUnit)} of {selected.name} for one serving.{" "}
+              {qtyBase / qtyNumber === 1000 ? `Did you mean ${formatQty(qtyNumber, selected.baseUnit)}?` : "Is this right?"}
+            </Banner>
           )}
 
           {!line && siblingVariants.length > 0 && (

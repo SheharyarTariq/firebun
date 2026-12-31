@@ -4,13 +4,15 @@ import { getDb } from "@/db";
 import { settings, type Settings } from "@/db/schema";
 import type { ShopId } from "@/server/auth/shop";
 import { ServiceError } from "@/server/errors";
-import { roundMoney } from "@/utils/helper";
+import { capsName, roundMoney } from "@/utils/helper";
 
 export interface SettingsInput {
   shopName: string;
   phone: string | null;
   phone2: string | null;
   address: string | null;
+  city: string | null;
+  area: string | null;
   receiptHeaderLines: string[];
   receiptFooter: string;
   charsPerLine: number;
@@ -45,6 +47,9 @@ export async function updateSettings(
       phone: clean(input.phone),
       phone2: clean(input.phone2),
       address: clean(input.address),
+      // Places are grouped across shops, so "Lahore" and "LAHORE" have to be one.
+      city: capsName(input.city ?? "") || null,
+      area: capsName(input.area ?? "") || null,
       receiptHeaderLines: input.receiptHeaderLines.map((l) => l.trim()).filter(Boolean).slice(0, 4),
       receiptFooter: input.receiptFooter.trim(),
       charsPerLine: input.charsPerLine,

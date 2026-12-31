@@ -38,14 +38,27 @@ const VARIANT_STYLES: Record<ButtonVariant, string> = {
   header: "text-ink-foreground hover:bg-white/10 active:bg-white/10",
 };
 
+// Sizes are written as lengths: `cn` takes the names (`text-label`) for colours and would drop the
+// variant's own text colour, which left white text on the yellow "Add" buttons.
 const SIZE_STYLES: Record<ButtonSize, string> = {
   // 36px to look, 44px to hit: the pseudo-element extends the tap area 4px above and below.
-  sm: "relative h-9 gap-1.5 rounded-field px-3 text-label after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']",
-  md: "h-11 gap-2 rounded-field px-4 text-body",
+  sm: "relative h-9 gap-1.5 rounded-field px-3 text-[length:var(--text-label)] after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']",
+  md: "h-11 gap-2 rounded-field px-4 text-[length:var(--text-body)]",
   lg: "h-12 gap-2 rounded-field px-5 text-base",
   /** Icon-only button: a full 44px square target. Always pass an "aria-label". */
   icon: "h-11 w-11 rounded-field p-0",
 };
+
+const BASE_STYLES = cn(
+  "inline-flex select-none items-center justify-center font-semibold",
+  // The press is the only feedback a touch device gets — hover never fires on a phone.
+  "transition-[background-color,transform] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
+);
+
+/** The look of an enabled button, for a link that is one (`LinkButton`). */
+export function buttonStyles(variant: ButtonVariant, size: ButtonSize, className?: string): string {
+  return cn(BASE_STYLES, VARIANT_STYLES[variant], SIZE_STYLES[size], className);
+}
 
 /** The only button used outside "components/common". Minimum 44px tall for thumbs. */
 export default function Button({
@@ -64,9 +77,7 @@ export default function Button({
       type={type}
       disabled={disabled || isLoading}
       className={cn(
-        "inline-flex select-none items-center justify-center font-semibold",
-        // The press is the only feedback a touch device gets — hover never fires on a phone.
-        "transition-[background-color,transform] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100",
+        BASE_STYLES,
         "disabled:cursor-not-allowed disabled:active:scale-100",
         VARIANT_STYLES[variant],
         // A loading button is disabled too, but it keeps its colour — the spinner says "working".

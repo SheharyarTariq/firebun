@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import { createShopAction } from "@/app/platform/actions";
 import Button from "@/components/common/Button";
 import Card from "@/components/common/Card";
+import CityInput from "@/components/common/CityInput";
 import Input from "@/components/common/Input";
 import SectionHeading from "@/components/common/SectionHeading";
 import { callAction } from "@/utils/call-action";
@@ -13,7 +14,7 @@ import { routes } from "@/utils/routes";
 import { validateAndSetErrors } from "@/utils/validation";
 import { createShopSchema, type CreateShopFormInput } from "../schema";
 
-const EMPTY: CreateShopFormInput = { shopName: "", phone: "", adminName: "", adminEmail: "", adminPassword: "" };
+const EMPTY: CreateShopFormInput = { shopName: "", phone: "", city: "", area: "", adminName: "", adminEmail: "", adminPassword: "" };
 
 /**
  * A new shop and its first admin. The shop starts empty; its admin signs in on the normal
@@ -55,6 +56,10 @@ export default function ShopForm() {
         <SectionHeading>Shop</SectionHeading>
         <Input label="Shop name" placeholder="e.g. Burger Point" autoCapitalize="words" autoComplete="off" data-autofocus="true" {...field("shopName")} hint="Printed on its bills; the shop's admin can change it later." />
         <Input label="Phone (optional)" type="tel" inputMode="tel" autoComplete="off" placeholder="0300 1234567" {...field("phone")} />
+        <div className="grid grid-cols-2 items-start gap-3">
+          <CityInput label="City (optional)" {...field("city")} />
+          <Input label="Area (optional)" caps autoComplete="off" {...field("area")} />
+        </div>
       </Card>
 
       <Card className="space-y-4">

@@ -8,6 +8,7 @@ import Badge from "@/components/common/Badge";
 import Button from "@/components/common/Button";
 import Card from "@/components/common/Card";
 import type { RecipeLine, VariantFull } from "@/server/menu/queries";
+import { unusualServing } from "@/utils/buying";
 import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
 import { formatMoney, formatQty, isDefaultSize } from "@/utils/helper";
@@ -118,7 +119,7 @@ export default function VariantCard({
                     </Badge>
                   )}
                 </span>
-                <span className="tabular-nums text-muted">
+                <span className={cn("tabular-nums", unusualServing(line.inventoryItem, line.quantity) ? "font-semibold text-warning" : "text-muted")}>
                   {formatQty(line.quantity, line.inventoryItem.baseUnit)}
                 </span>
                 <Pencil aria-hidden className="h-4 w-4 shrink-0 text-muted" />

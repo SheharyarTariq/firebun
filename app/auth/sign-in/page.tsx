@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Image from "next/image";
+import Link from "next/link";
 import SignIn from "@/components/auth/sign-in";
 import { config } from "@/config";
+import { routes } from "@/utils/routes";
 
 export const metadata: Metadata = {
   title: "Sign in",
@@ -37,8 +39,14 @@ export default async function SignInPage({
       <section className="rounded-t-[28px] bg-surface px-5 pt-7 text-foreground pb-safe">
         <div className="mx-auto w-full max-w-sm pb-8">
           <h2 className="text-xl font-semibold">Welcome back</h2>
-          <p className="mb-6 mt-1 text-sm text-muted">Sign in with the email and password you were given.</p>
+          <p className="mb-6 mt-1 text-sm text-muted">Sign in with your email and password.</p>
           <SignIn next={next} />
+          <p className="mt-4 text-center text-sm text-muted">
+            New shop?{" "}
+            <Link href={routes.ui.register} className="inline-flex min-h-11 items-center font-semibold text-foreground underline">
+              Register it here
+            </Link>
+          </p>
         </div>
       </section>
     </main>

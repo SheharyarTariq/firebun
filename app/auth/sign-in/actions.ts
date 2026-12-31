@@ -53,6 +53,9 @@ export async function signInAction(
       where: eq(shops.id, user.shopId),
       columns: { status: true },
     });
+    if (shop?.status === "pending") {
+      return { error: "Your shop is waiting for approval. You can sign in as soon as it is approved." };
+    }
     if (shop?.status !== "active") {
       return { error: "This shop's account is suspended. Contact the platform owner to restore it." };
     }

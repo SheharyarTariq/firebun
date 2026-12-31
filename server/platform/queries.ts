@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, desc, eq, gte, isNull, lte, max, sql, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, isNull, lte, max, ne, sql, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   expenses,
@@ -38,6 +38,8 @@ export interface ShopOverviewRow {
   id: number;
   name: string;
   status: ShopStatus;
+  city: string | null;
+  area: string | null;
   createdAt: Date;
   admins: number;
   staff: number;
@@ -61,9 +63,18 @@ export async function listShopsOverview(range: DateRange): Promise<ShopOverviewR
 
   const [shopRows, people, lastOrders, sales, pending, purchaseRows, expenseRows, cogsRows] = await Promise.all([
     db
-      .select({ id: shops.id, status: shops.status, createdAt: shops.createdAt, name: settings.shopName })
+      .select({
+        id: shops.id,
+        status: shops.status,
+        createdAt: shops.createdAt,
+        name: settings.shopName,
+        city: settings.city,
+        area: settings.area,
+      })
       .from(shops)
       .leftJoin(settings, eq(settings.shopId, shops.id))
+      // A shop waiting for approval has no figures; it is listed by `listWaitingShops`.
+      .where(ne(shops.status, "pending"))
       .orderBy(asc(shops.id)),
     db
       .select({
@@ -136,6 +147,8 @@ export async function listShopsOverview(range: DateRange): Promise<ShopOverviewR
       id: shop.id,
       name: shop.name ?? `Shop ${shop.id}`,
       status: shop.status,
+      city: shop.city,
+      area: shop.area,
       createdAt: shop.createdAt,
       admins: peopleBy.get(shop.id)?.admins ?? 0,
       staff: peopleBy.get(shop.id)?.staff ?? 0,
@@ -151,6 +164,28 @@ export async function listShopsOverview(range: DateRange): Promise<ShopOverviewR
   });
 }
 
+/** Shops that registered themselves and wait for a yes, longest waiting first. */
+export async function listWaitingShops() {
+  return getDb()
+    .selectDistinctOn([shops.createdAt, shops.id], {
+      id: shops.id,
+      name: settings.shopName,
+      phone: settings.phone,
+      city: settings.city,
+      area: settings.area,
+      createdAt: shops.createdAt,
+      adminName: users.name,
+      adminEmail: users.email,
+    })
+    .from(shops)
+    .innerJoin(settings, eq(settings.shopId, shops.id))
+    .innerJoin(users, eq(users.shopId, shops.id))
+    .where(eq(shops.status, "pending"))
+    .orderBy(asc(shops.createdAt), asc(shops.id), asc(users.id));
+}
+
+export type WaitingShop = Awaited<ReturnType<typeof listWaitingShops>>[number];
+
 export interface PlatformShop {
   /** Branded only after the shop was found, so the shop-scoped queries can take it. */
   shopId: ShopId;
@@ -159,6 +194,8 @@ export interface PlatformShop {
   createdAt: Date;
   phone: string | null;
   address: string | null;
+  city: string | null;
+  area: string | null;
   admins: { id: number; name: string; email: string; isActive: boolean; createdAt: Date }[];
   staffCount: number;
 }
@@ -179,6 +216,8 @@ export async function getPlatformShop(id: number): Promise<PlatformShop | null> 
       name: settings.shopName,
       phone: settings.phone,
       address: settings.address,
+      city: settings.city,
+      area: settings.area,
     })
     .from(shops)
     .leftJoin(settings, eq(settings.shopId, shops.id))
@@ -210,6 +249,8 @@ export async function getPlatformShop(id: number): Promise<PlatformShop | null> 
     createdAt: shop.createdAt,
     phone: shop.phone,
     address: shop.address,
+    city: shop.city,
+    area: shop.area,
     admins,
     staffCount: staff?.n ?? 0,
   };

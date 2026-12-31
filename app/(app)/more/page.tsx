@@ -18,11 +18,13 @@ import PageHeader from "@/components/layout/page-header";
 import PageBody from "@/components/layout/page-body";
 import ChangePasswordSheet from "@/components/more/change-password-sheet";
 import SignOutButton from "@/components/more/sign-out-button";
+import SetupChecklist from "@/components/setup-checklist";
 import InstallCard from "@/components/pwa/install-card";
 import { config } from "@/config";
 import { requireShopUser } from "@/server/auth/dal";
 import { getTodaySnapshot } from "@/server/finance/queries";
 import { getSettings, getTodayBusinessDate } from "@/server/settings/queries";
+import { getSetupProgress } from "@/server/setup/queries";
 import { formatMoney } from "@/utils/helper";
 import { routes } from "@/utils/routes";
 
@@ -79,8 +81,9 @@ const COMMON_LINKS: MoreLink[] = [
 
 export default async function MorePage() {
   const user = await requireShopUser();
-  const [settings, today] = await Promise.all([
+  const [settings, setup, today] = await Promise.all([
     getSettings(user.shopId),
+    user.role === "admin" ? getSetupProgress(user.shopId) : null,
     user.role === "admin" ? getTodaySnapshot(user.shopId, await getTodayBusinessDate(user.shopId)) : null,
   ]);
   const links = user.role === "admin" ? [...ADMIN_LINKS, ...COMMON_LINKS] : COMMON_LINKS;
@@ -137,6 +140,8 @@ export default async function MorePage() {
             )}
           </Link>
         )}
+
+        {setup && !setup.hasOrders && <SetupChecklist progress={setup} />}
 
         <InstallCard />
 

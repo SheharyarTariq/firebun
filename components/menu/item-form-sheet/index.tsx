@@ -81,7 +81,8 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
   const [rows, setRows] = useState<VariantRow[]>(() => makeRows([DEFAULT_SIZE]));
   const [isActive, setIsActive] = useState(item?.isActive ?? true);
   const [isAvailable, setIsAvailable] = useState(item?.isAvailable ?? true);
-  const [showOnPublicMenu, setShowOnPublicMenu] = useState(item?.showOnPublicMenu ?? true);
+  // There is no public menu page yet, so there is no switch for it; what is saved stays as it is.
+  const showOnPublicMenu = item?.showOnPublicMenu ?? true;
   // Undefined until somebody picks: a new item then follows its name ("ZINGER BURGER" gets the
   // burger) as it is typed, and a saved item keeps the picture it has.
   const [pickedImage, setPickedImage] = useState<string | null | undefined>(undefined);
@@ -546,12 +547,6 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
               description="Off = removed from the menu entirely (past orders keep it)."
               checked={isActive}
               onChange={setIsActive}
-            />
-            <Toggle
-              label="Show on website"
-              description="For the public landing page later."
-              checked={showOnPublicMenu}
-              onChange={setShowOnPublicMenu}
             />
           </div>
         )}

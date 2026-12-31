@@ -48,7 +48,10 @@ export default function ShopAccess({ shopId, shopName, status, admins, staffCoun
   const [selected, setSelected] = useState<ShopAdmin | null>(null);
   const [confirmStatus, setConfirmStatus] = useState(false);
   const [isPending, startTransition] = useTransition();
-  const suspended = status === "suspended";
+  const pending = status === "pending";
+  /** Nobody can sign in: suspended, or registered and not approved yet. */
+  const suspended = status !== "active";
+  const openLabel = pending ? "Approve" : "Reactivate";
 
   const toggleStatus = () => {
     startTransition(async () => {
@@ -57,7 +60,7 @@ export default function ShopAccess({ shopId, shopName, status, admins, staffCoun
         toast.error(result.error);
         return;
       }
-      toast.success(suspended ? `${shopName} is open again` : `${shopName} suspended`);
+      toast.success(pending ? `${shopName} can sign in now` : suspended ? `${shopName} is open again` : `${shopName} suspended`);
       setConfirmStatus(false);
     });
   };
@@ -90,7 +93,9 @@ export default function ShopAccess({ shopId, shopName, status, admins, staffCoun
         <SectionHeading className="px-1">Shop access</SectionHeading>
         <Card className="space-y-3">
           <p className="text-sm text-muted">
-            {suspended
+            {pending
+              ? "Waiting for approval: it registered itself and cannot sign in yet. To turn it down, use Reject on the Shops screen."
+              : suspended
               ? "Suspended: nobody from this shop can sign in. Its menu, stock, orders and figures are kept as they were."
               : "Open: its admins and staff can sign in and use the app."}
           </p>
@@ -100,7 +105,7 @@ export default function ShopAccess({ shopId, shopName, status, admins, staffCoun
             startIcon={suspended ? <ShieldCheck className="h-4 w-4" /> : <ShieldOff className="h-4 w-4" />}
             onClick={() => setConfirmStatus(true)}
           >
-            {suspended ? "Reactivate shop" : "Suspend shop"}
+            {suspended ? `${openLabel} shop` : "Suspend shop"}
           </Button>
         </Card>
       </section>
@@ -108,13 +113,15 @@ export default function ShopAccess({ shopId, shopName, status, admins, staffCoun
       <ConfirmSheet
         open={confirmStatus}
         onOpenChange={setConfirmStatus}
-        title={suspended ? `Reactivate ${shopName}?` : `Suspend ${shopName}?`}
+        title={suspended ? `${openLabel} ${shopName}?` : `Suspend ${shopName}?`}
         description={
-          suspended
+          pending
+            ? "Its admin can sign in with the email and password they registered with."
+            : suspended
             ? "Its people can sign in again with their existing passwords."
             : "Everyone in this shop is signed out on their next tap and cannot sign in until you reactivate it. Nothing is deleted."
         }
-        confirmLabel={suspended ? "Reactivate" : "Suspend"}
+        confirmLabel={suspended ? openLabel : "Suspend"}
         destructive={!suspended}
         isLoading={isPending}
         onConfirm={toggleStatus}

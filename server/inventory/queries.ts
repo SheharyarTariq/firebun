@@ -4,6 +4,7 @@ import { and, asc, count, desc, eq, getTableColumns, sql, sum } from "drizzle-or
 import { getDb } from "@/db";
 import { inventoryItems, inventoryPurchases, menuItems, menuItemVariants, recipes, stockMovements } from "@/db/schema";
 import type { ShopId } from "@/server/auth/shop";
+import { listSupplierChoices } from "./bills";
 
 /** true when the owner set a limit and stock is at or below it. */
 const neededExpr = sql<boolean>`(${inventoryItems.lowStockThreshold} is not null and ${inventoryItems.currentQty} <= ${inventoryItems.lowStockThreshold})`;
@@ -48,7 +49,7 @@ export const getInventoryItemDetails = cache(async (shopId: ShopId, id: number) 
   });
   if (!item) return null;
 
-  const [movements, purchases, recipeUsages, [movementStats], [purchaseStats]] = await Promise.all([
+  const [movements, purchases, recipeUsages, [movementStats], [purchaseStats], suppliers] = await Promise.all([
     db.query.stockMovements.findMany({
       where: eq(stockMovements.inventoryItemId, id),
       orderBy: [desc(stockMovements.createdAt), desc(stockMovements.id)],
@@ -95,6 +96,7 @@ export const getInventoryItemDetails = cache(async (shopId: ShopId, id: number) 
       })
       .from(inventoryPurchases)
       .where(eq(inventoryPurchases.inventoryItemId, id)),
+    listSupplierChoices(shopId),
   ]);
 
   // What blocks a delete and what it would destroy, so the page can say so before the tap.
@@ -103,6 +105,7 @@ export const getInventoryItemDetails = cache(async (shopId: ShopId, id: number) 
     movements,
     purchases,
     recipeUsages,
+    suppliers,
     usedInOrders: (movementStats?.sold ?? 0) > 0,
     deleteCost: {
       purchases: purchaseStats?.total ?? 0,

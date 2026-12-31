@@ -8,6 +8,8 @@ interface ListRowProps {
   /** Opens something in place (a `button`). */
   onClick?: () => void;
   disabled?: boolean;
+  /** With `onClick`: a row that is ticked on and off, announced as such. */
+  pressed?: boolean;
   /** Tighter rows (`py-3`) for lists with a lot of lines. */
   dense?: boolean;
   /**
@@ -25,7 +27,7 @@ const ICON = "h-4 w-4 shrink-0 text-muted";
  * One row of a list inside `<Card className="divide-y divide-border p-0">`. Keeps the padding, the
  * pressed state and the trailing chevron/pencil the same on every screen.
  */
-export default function ListRow({ href, onClick, disabled, dense = false, trailing, className, children }: ListRowProps) {
+export default function ListRow({ href, onClick, disabled, pressed, dense = false, trailing, className, children }: ListRowProps) {
   const base = cn("flex w-full items-center gap-3 px-4 text-left transition-colors", dense ? "py-3" : "py-3.5", className);
   const end =
     trailing === "chevron" ? <ChevronRight aria-hidden className={ICON} /> : trailing === "pencil" ? <Pencil aria-hidden className={ICON} /> : trailing;
@@ -40,7 +42,7 @@ export default function ListRow({ href, onClick, disabled, dense = false, traili
   }
   if (onClick) {
     return (
-      <button type="button" disabled={disabled} onClick={onClick} className={cn(base, "enabled:active:bg-surface-2")}>
+      <button type="button" disabled={disabled} aria-pressed={pressed} onClick={onClick} className={cn(base, "enabled:active:bg-surface-2")}>
         {children}
         {end}
       </button>

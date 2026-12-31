@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { LogOut } from "lucide-react";
 import Button from "@/components/common/Button";
 import ConfirmSheet from "@/components/common/ConfirmSheet";
+import { useBillDraft } from "@/components/inventory/bill-form/draft-store";
 import { useCart } from "@/components/pos/cart-store";
 
 /**
@@ -45,9 +46,10 @@ export default function SignOutButton({ action }: { action: () => Promise<void> 
         isLoading={pending}
         onConfirm={() =>
           startTransition(() => {
-            // The cart lives in this browser, not the account: the next person to sign in here
-            // — possibly another shop's — starts with an empty one.
+            // The cart and an unfinished bill live in this browser, not the account: the next
+            // person to sign in here — possibly another shop's — starts with empty ones.
             useCart.getState().clear();
+            useBillDraft.getState().clear();
             formRef.current?.requestSubmit();
           })
         }
