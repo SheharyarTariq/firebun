@@ -1,20 +1,26 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ChefHat, Plus, Search, Settings2, UtensilsCrossed } from "lucide-react";
+import { useMemo, useState, useTransition } from "react";
+import { ChefHat, ImagePlus, Plus, Search, Settings2, UtensilsCrossed } from "lucide-react";
+import toast from "react-hot-toast";
+import { addSuggestedImagesAction } from "@/app/(app)/(admin)/menu/actions";
 import Badge from "@/components/common/Badge";
 import Banner from "@/components/common/Banner";
 import Button from "@/components/common/Button";
 import Card from "@/components/common/Card";
 import Chips, { type ChipOption } from "@/components/common/Chips";
+import ConfirmSheet from "@/components/common/ConfirmSheet";
 import EmptyState from "@/components/common/EmptyState";
 import Input from "@/components/common/Input";
+import ItemPicture from "@/components/common/ItemPicture";
 import ListRow from "@/components/common/ListRow";
 import SectionHeading from "@/components/common/SectionHeading";
 import PageHeader from "@/components/layout/page-header";
 import PageBody from "@/components/layout/page-body";
 import type { MenuCategoryWithItems, MenuListItem } from "@/server/menu/queries";
+import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
+import { suggestFoodImage } from "@/utils/food-images";
 import { routes } from "@/utils/routes";
 import CategoryManagerSheet from "./category-manager-sheet";
 import { summariseVariants } from "./format";
@@ -37,6 +43,8 @@ export default function MenuScreen({ categories }: MenuScreenProps) {
   const [createOpen, setCreateOpen] = useState(false);
   const [createKey, setCreateKey] = useState(0);
   const [manageOpen, setManageOpen] = useState(false);
+  const [picturesOpen, setPicturesOpen] = useState(false);
+  const [isPending, startTransition] = useTransition();
 
   const openCreate = () => {
     setCreateKey((k) => k + 1);
@@ -49,6 +57,27 @@ export default function MenuScreen({ categories }: MenuScreenProps) {
   const singles = allItems.filter((i) => i.kind === "single" && i.isActive);
   const missingRecipe = singles.filter(needsRecipe).length;
   const withRecipe = singles.length - missingRecipe;
+
+  /** Items with no picture whose name says which one they want (the service applies the same rule). */
+  const pictureless = categories.flatMap((c) =>
+    c.items
+      .filter((i) => i.isActive && !i.imageUrl)
+      .map((i) => ({ id: i.id, name: i.name, src: suggestFoodImage({ ...i, categoryName: c.name }) }))
+      .filter((i) => i.src !== null)
+  );
+  const picturelessCount = `${pictureless.length} item${pictureless.length === 1 ? "" : "s"}`;
+
+  const handleAddPictures = () => {
+    startTransition(async () => {
+      const result = await callAction(addSuggestedImagesAction());
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(`Pictures added to ${result.data.count} item${result.data.count === 1 ? "" : "s"}`);
+      setPicturesOpen(false);
+    });
+  };
 
   const chipOptions: ChipOption[] = [
     { value: ALL, label: "All", count: totalItems },
@@ -133,6 +162,17 @@ export default function MenuScreen({ categories }: MenuScreenProps) {
           </Banner>
         )}
 
+        {pictureless.length > 0 && query === "" && (
+          <Button
+            variant="outline"
+            className="w-full lg:max-w-md"
+            startIcon={<ImagePlus className="h-4 w-4" />}
+            onClick={() => setPicturesOpen(true)}
+          >
+            Add pictures to {picturelessCount}
+          </Button>
+        )}
+
         {visible.length === 0 ? (
           categories.length === 0 ? (
             // Nothing can be added until a category exists, so point straight at that.
@@ -187,6 +227,24 @@ export default function MenuScreen({ categories }: MenuScreenProps) {
         onOpenChange={setCreateOpen}
         categories={categories}
       />
+      <ConfirmSheet
+        open={picturesOpen}
+        onOpenChange={setPicturesOpen}
+        title={`Add pictures to ${picturelessCount}?`}
+        description="Chosen from each item’s name. To change one later, open the item and tap Edit."
+        confirmLabel="Add pictures"
+        isLoading={isPending}
+        onConfirm={handleAddPictures}
+      >
+        <ul className="grid grid-cols-3 gap-x-2 gap-y-3 sm:grid-cols-4">
+          {pictureless.map((i) => (
+            <li key={i.id} className="flex flex-col items-center gap-1 text-center">
+              <ItemPicture src={i.src} className="h-12 w-12" />
+              <span className="line-clamp-2 text-xs">{i.name}</span>
+            </li>
+          ))}
+        </ul>
+      </ConfirmSheet>
       <CategoryManagerSheet
         open={manageOpen}
         onOpenChange={setManageOpen}
@@ -204,8 +262,9 @@ function MenuRow({ item }: { item: MenuListItem }) {
 
   return (
     <ListRow href={routes.ui.menuItemDetails(item.id)} trailing="chevron">
+      <ItemPicture src={item.imageUrl} className={cn(!item.isActive && "opacity-50")} />
       <div className="min-w-0 flex-1">
-        <p className={cn("truncate font-medium", !item.isActive && "text-muted line-through")}>
+        <p className={cn("line-clamp-2 font-medium", !item.isActive && "text-muted line-through")}>
           {item.name}
         </p>
         <p className="truncate text-xs text-muted">{summariseVariants(item.variants)}</p>

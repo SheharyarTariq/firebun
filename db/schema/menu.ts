@@ -2,22 +2,41 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   pgTable,
   text,
+  unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { createdAt, id, money, quantity, updatedAt } from "./_columns";
 import { inventoryItems } from "./inventory";
+import { shopRef } from "./shops";
 
-export const menuCategories = pgTable("menu_categories", {
-  id: id(),
-  name: text().notNull(),
-  sortOrder: integer().notNull().default(0),
-  isActive: boolean().notNull().default(true),
-  createdAt: createdAt(),
-}).enableRLS();
+/**
+ * Every menu table carries `shop_id`, and each link to a parent is a two-column foreign key
+ * `(shop_id, parent_id) → parent (shop_id, id)`: a size, recipe line or deal option can only
+ * point at rows of its own shop. `unique (shop_id, id)` on each parent is what those keys
+ * reference.
+ */
+export const menuCategories = pgTable(
+  "menu_categories",
+  {
+    id: id(),
+    shopId: shopRef(),
+    name: text().notNull(),
+    sortOrder: integer().notNull().default(0),
+    isActive: boolean().notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("menu_categories_shop_id_id_key").on(t.shopId, t.id),
+    index("menu_categories_shop_sort_idx").on(t.shopId, t.sortOrder),
+    /** One category per name in a shop; names are stored in capitals, so this is case-blind. */
+    uniqueIndex("menu_categories_shop_name_idx").on(t.shopId, t.name),
+  ]
+).enableRLS();
 
 export const MENU_ITEM_KINDS = ["single", "deal"] as const;
 export type MenuItemKind = (typeof MENU_ITEM_KINDS)[number];
@@ -26,9 +45,8 @@ export const menuItems = pgTable(
   "menu_items",
   {
     id: id(),
-    categoryId: integer()
-      .notNull()
-      .references(() => menuCategories.id, { onDelete: "restrict" }),
+    shopId: shopRef(),
+    categoryId: integer().notNull(),
     name: text().notNull(),
     kind: text({ enum: MENU_ITEM_KINDS }).notNull().default("single"),
     /** For the future public landing page. */
@@ -44,30 +62,45 @@ export const menuItems = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    uniqueIndex("menu_items_slug_idx").on(t.slug).where(sql`${t.slug} is not null`),
+    foreignKey({
+      name: "menu_items_category_fk",
+      columns: [t.shopId, t.categoryId],
+      foreignColumns: [menuCategories.shopId, menuCategories.id],
+    }).onDelete("restrict"),
+    unique("menu_items_shop_id_id_key").on(t.shopId, t.id),
+    uniqueIndex("menu_items_slug_idx")
+      .on(t.shopId, t.slug)
+      .where(sql`${t.slug} is not null`),
     index("menu_items_category_sort_idx").on(t.categoryId, t.sortOrder),
+    /** One item or deal per name in a shop, hidden ones included; names are in capitals. */
+    uniqueIndex("menu_items_shop_name_idx").on(t.shopId, t.name),
     check("menu_items_kind_check", sql`${t.kind} in ('single', 'deal')`),
   ]
 ).enableRLS();
 
 /**
- * Every item has at least one variant ("Regular" for single-price items,
+ * Every item has at least one variant (`DEFAULT_SIZE`, "REGULAR", for single-price items,
  * S/M/L/XL for pizzas). The price and the recipe live on the variant.
  */
 export const menuItemVariants = pgTable(
   "menu_item_variants",
   {
     id: id(),
-    menuItemId: integer()
-      .notNull()
-      .references(() => menuItems.id, { onDelete: "restrict" }),
-    name: text().notNull().default("Regular"),
+    shopId: shopRef(),
+    menuItemId: integer().notNull(),
+    name: text().notNull().default("REGULAR"),
     price: money().notNull(),
     sortOrder: integer().notNull().default(0),
     isActive: boolean().notNull().default(true),
     createdAt: createdAt(),
   },
   (t) => [
+    foreignKey({
+      name: "menu_item_variants_item_fk",
+      columns: [t.shopId, t.menuItemId],
+      foreignColumns: [menuItems.shopId, menuItems.id],
+    }).onDelete("restrict"),
+    unique("menu_item_variants_shop_id_id_key").on(t.shopId, t.id),
     uniqueIndex("menu_item_variants_item_name_idx").on(t.menuItemId, t.name),
     check("menu_item_variants_price_check", sql`${t.price} >= 0`),
   ]
@@ -78,16 +111,23 @@ export const recipes = pgTable(
   "recipes",
   {
     id: id(),
-    variantId: integer()
-      .notNull()
-      .references(() => menuItemVariants.id, { onDelete: "cascade" }),
-    inventoryItemId: integer()
-      .notNull()
-      .references(() => inventoryItems.id, { onDelete: "restrict" }),
+    shopId: shopRef(),
+    variantId: integer().notNull(),
+    inventoryItemId: integer().notNull(),
     /** In the inventory item's base unit. */
     quantity: quantity().notNull(),
   },
   (t) => [
+    foreignKey({
+      name: "recipes_variant_fk",
+      columns: [t.shopId, t.variantId],
+      foreignColumns: [menuItemVariants.shopId, menuItemVariants.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "recipes_inventory_item_fk",
+      columns: [t.shopId, t.inventoryItemId],
+      foreignColumns: [inventoryItems.shopId, inventoryItems.id],
+    }).onDelete("restrict"),
     uniqueIndex("recipes_variant_item_idx").on(t.variantId, t.inventoryItemId),
     check("recipes_quantity_check", sql`${t.quantity} > 0`),
   ]
@@ -102,14 +142,19 @@ export const dealSlots = pgTable(
   "deal_slots",
   {
     id: id(),
-    dealVariantId: integer()
-      .notNull()
-      .references(() => menuItemVariants.id, { onDelete: "cascade" }),
+    shopId: shopRef(),
+    dealVariantId: integer().notNull(),
     label: text().notNull(),
     quantity: integer().notNull().default(1),
     sortOrder: integer().notNull().default(0),
   },
   (t) => [
+    foreignKey({
+      name: "deal_slots_deal_variant_fk",
+      columns: [t.shopId, t.dealVariantId],
+      foreignColumns: [menuItemVariants.shopId, menuItemVariants.id],
+    }).onDelete("cascade"),
+    unique("deal_slots_shop_id_id_key").on(t.shopId, t.id),
     index("deal_slots_deal_idx").on(t.dealVariantId, t.sortOrder),
     check("deal_slots_quantity_check", sql`${t.quantity} > 0`),
   ]
@@ -119,14 +164,23 @@ export const dealSlotOptions = pgTable(
   "deal_slot_options",
   {
     id: id(),
-    slotId: integer()
-      .notNull()
-      .references(() => dealSlots.id, { onDelete: "cascade" }),
-    variantId: integer()
-      .notNull()
-      .references(() => menuItemVariants.id, { onDelete: "restrict" }),
+    shopId: shopRef(),
+    slotId: integer().notNull(),
+    variantId: integer().notNull(),
   },
-  (t) => [uniqueIndex("deal_slot_options_slot_variant_idx").on(t.slotId, t.variantId)]
+  (t) => [
+    foreignKey({
+      name: "deal_slot_options_slot_fk",
+      columns: [t.shopId, t.slotId],
+      foreignColumns: [dealSlots.shopId, dealSlots.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "deal_slot_options_variant_fk",
+      columns: [t.shopId, t.variantId],
+      foreignColumns: [menuItemVariants.shopId, menuItemVariants.id],
+    }).onDelete("restrict"),
+    uniqueIndex("deal_slot_options_slot_variant_idx").on(t.slotId, t.variantId),
+  ]
 ).enableRLS();
 
 export type MenuCategory = typeof menuCategories.$inferSelect;

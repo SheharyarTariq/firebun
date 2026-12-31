@@ -7,6 +7,9 @@ const VERSION = "v1";
 const SHELL_CACHE = `firebun-shell-${VERSION}`;
 // The offline page and the files it needs live apart, so trimming the runtime cache never evicts them.
 const OFFLINE_CACHE = `firebun-offline-${VERSION}`;
+// Menu pictures: a small fixed set that never changes under the same name. Kept out of the shell
+// cache, whose cap would otherwise let sixty pictures push out the app's own scripts.
+const FOOD_CACHE = "firebun-food-v1";
 const OFFLINE_URL = "/offline";
 // Every deploy ships new hashed files; without a cap the old ones would pile up on the phone.
 const MAX_RUNTIME_ENTRIES = 80;
@@ -37,7 +40,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE && k !== OFFLINE_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE && k !== OFFLINE_CACHE && k !== FOOD_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -51,6 +54,23 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
+
+  if (url.pathname.startsWith("/assets/food/")) {
+    event.respondWith(
+      caches.match(request).then(
+        (cached) =>
+          cached ||
+          fetch(request).then((response) => {
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(FOOD_CACHE).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+      )
+    );
+    return;
+  }
 
   // Hashed build files and icons: cache first, they never change under the same name.
   if (isStaticAsset(url)) {

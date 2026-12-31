@@ -1,24 +1,27 @@
 import { sql } from "drizzle-orm";
 import { check, date, index, integer, pgTable, text } from "drizzle-orm/pg-core";
 import { createdAt, id, money, timestampTz } from "./_columns";
+import { shopRef } from "./shops";
 import { users } from "./users";
 
 /** Suggested categories; the column is free text so the owner can add more. */
+/** In capitals, like every saved category (`capsName`), so a suggestion and a used one merge. */
 export const EXPENSE_CATEGORY_SUGGESTIONS = [
-  "Rent",
-  "Electricity",
-  "Gas",
-  "Salary",
-  "Rider",
-  "Maintenance",
-  "Packaging",
-  "Other",
+  "RENT",
+  "ELECTRICITY",
+  "GAS",
+  "SALARY",
+  "RIDER",
+  "MAINTENANCE",
+  "PACKAGING",
+  "OTHER",
 ] as const;
 
 export const expenses = pgTable(
   "expenses",
   {
     id: id(),
+    shopId: shopRef(),
     category: text().notNull(),
     amount: money().notNull(),
     description: text().notNull(),
@@ -32,7 +35,7 @@ export const expenses = pgTable(
     updatedAt: timestampTz(),
   },
   (t) => [
-    index("expenses_date_idx").on(t.expenseDate),
+    index("expenses_date_idx").on(t.shopId, t.expenseDate),
     index("expenses_created_by_idx").on(t.createdBy, t.expenseDate),
     check("expenses_amount_check", sql`${t.amount} > 0`),
   ]

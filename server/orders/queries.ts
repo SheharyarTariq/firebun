@@ -11,6 +11,7 @@ import {
   users,
   type OrderStatus,
 } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
 
 // ---------------------------------------------------------------------------
 // Counter catalogue
@@ -45,6 +46,7 @@ export interface CatalogItem {
   name: string;
   kind: "single" | "deal";
   description: string | null;
+  imageUrl: string | null;
   isAvailable: boolean;
   variants: CatalogVariant[];
 }
@@ -56,9 +58,11 @@ export interface CatalogCategory {
 }
 
 /** Everything the counter needs to build an order, active items only (sold-out included, flagged). */
-export async function getPosCatalog(): Promise<CatalogCategory[]> {
+export async function getPosCatalog(shopId: ShopId): Promise<CatalogCategory[]> {
+  // Items, sizes, slots and options hang off the shop's categories through two-column
+  // foreign keys, so filtering the categories is enough to keep the whole tree in the shop.
   const rows = await getDb().query.menuCategories.findMany({
-    where: eq(menuCategories.isActive, true),
+    where: and(eq(menuCategories.shopId, shopId), eq(menuCategories.isActive, true)),
     orderBy: [asc(menuCategories.sortOrder), asc(menuCategories.name)],
     with: {
       items: {
@@ -102,6 +106,7 @@ export async function getPosCatalog(): Promise<CatalogCategory[]> {
           name: item.name,
           kind: item.kind,
           description: item.description,
+          imageUrl: item.imageUrl,
           isAvailable: item.isAvailable,
           variants: item.variants.map<CatalogVariant>((variant) => ({
             id: variant.id,
@@ -139,9 +144,10 @@ export interface ListOrdersFilter {
   status?: OrderStatus;
 }
 
-export async function listOrders(filter: ListOrdersFilter) {
+export async function listOrders(shopId: ShopId, filter: ListOrdersFilter) {
   return getDb().query.orders.findMany({
     where: and(
+      eq(orders.shopId, shopId),
       gte(orders.businessDate, filter.from),
       lte(orders.businessDate, filter.to),
       filter.status ? eq(orders.status, filter.status) : undefined
@@ -162,9 +168,9 @@ export async function listOrders(filter: ListOrdersFilter) {
 
 export type OrderListRow = Awaited<ReturnType<typeof listOrders>>[number];
 
-export const getOrderDetails = cache(async (id: number) => {
+export const getOrderDetails = cache(async (shopId: ShopId, id: number) => {
   const order = await getDb().query.orders.findFirst({
-    where: eq(orders.id, id),
+    where: and(eq(orders.id, id), eq(orders.shopId, shopId)),
     with: {
       createdByUser: { columns: { name: true } },
       cancelledByUser: { columns: { name: true } },
@@ -177,11 +183,11 @@ export const getOrderDetails = cache(async (id: number) => {
 export type OrderDetails = NonNullable<Awaited<ReturnType<typeof getOrderDetails>>>;
 export type OrderLine = OrderDetails["items"][number];
 
-export async function countPendingOrders(): Promise<number> {
+export async function countPendingOrders(shopId: ShopId): Promise<number> {
   const [row] = await getDb()
     .select({ n: count() })
     .from(orders)
-    .where(eq(orders.status, "pending"));
+    .where(and(eq(orders.shopId, shopId), eq(orders.status, "pending")));
   return row?.n ?? 0;
 }
 
@@ -191,7 +197,7 @@ export async function countPendingOrders(): Promise<number> {
  * orders screen only ever loads one day, so an unpaid order from Tuesday was counted but
  * unreachable. Credit makes that the common case, so this is the screen that answers the badge.
  */
-export async function listUnpaidOrders() {
+export async function listUnpaidOrders(shopId: ShopId) {
   return getDb()
     .select({
       id: orders.id,
@@ -207,18 +213,18 @@ export async function listUnpaidOrders() {
     })
     .from(orders)
     .innerJoin(users, eq(users.id, orders.createdBy))
-    .where(eq(orders.status, "pending"))
+    .where(and(eq(orders.shopId, shopId), eq(orders.status, "pending")))
     .orderBy(asc(orders.createdAt));
 }
 
 export type UnpaidOrderRow = Awaited<ReturnType<typeof listUnpaidOrders>>[number];
 
 /** Headline for the unpaid screen: how many and how much. */
-export async function getUnpaidSummary(): Promise<{ orders: number; amount: number }> {
+export async function getUnpaidSummary(shopId: ShopId): Promise<{ orders: number; amount: number }> {
   const [row] = await getDb()
     .select({ n: count(), amount: sum(orders.total) })
     .from(orders)
-    .where(eq(orders.status, "pending"));
+    .where(and(eq(orders.shopId, shopId), eq(orders.status, "pending")));
   return { orders: row?.n ?? 0, amount: Number(row?.amount ?? 0) };
 }
 
@@ -233,11 +239,16 @@ export interface DaySummary {
 }
 
 /** Counts and totals over inclusive business dates (one day is `from === to`). */
-export async function getOrderSummary({ from, to }: { from: string; to: string }): Promise<DaySummary> {
+export async function getOrderSummary(
+  shopId: ShopId,
+  { from, to }: { from: string; to: string }
+): Promise<DaySummary> {
   const rows = await getDb()
     .select({ status: orders.status, n: count(), total: sum(orders.total) })
     .from(orders)
-    .where(and(gte(orders.businessDate, from), lte(orders.businessDate, to)))
+    .where(
+      and(eq(orders.shopId, shopId), gte(orders.businessDate, from), lte(orders.businessDate, to))
+    )
     .groupBy(orders.status);
   const summary: DaySummary = { completed: 0, pending: 0, cancelled: 0, revenue: 0, pendingAmount: 0 };
   for (const r of rows) {

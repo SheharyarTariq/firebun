@@ -54,9 +54,15 @@ Use `routes.ui.*` in `<Link href>`, `router.push()` and `redirect()`.
 
 - Pages and layouts are Server Components. They call query functions, never the DB directly.
 - Query files start with `import "server-only"` and get the client via `getDb()` from `@/db`.
-- Auth is checked at the top of the page/action with the DAL (`@/server/auth/dal`):
-  `verifySession()` (any signed-in user), `getCurrentUser()` (user row) or `requireAdmin()`.
-  The `(admin)` layout already calls `requireAdmin()`, but Server Actions must call it again.
+- Auth is checked at the top of every page/layout/action with the DAL (`@/server/auth/dal`):
+  `requireShopUser()` (any admin or staff of a shop) or `requireShopAdmin()`; the platform uses
+  `requireSuperAdmin()`. Layouts and pages render in parallel, so a page calls the guard itself
+  even when its layout does — and it needs the guard's `shopId` anyway.
+- **Tenancy: every query and service takes `shopId` from a guard, never from request input.**
+  Signatures start with `shopId: ShopId` (or take a `ShopUser`); every statement filters on it
+  (`and(eq(t.id, id), eq(t.shopId, shopId))`), and every insert stamps it. A new shop-owned table
+  gets `shopId: shopRef()`, a `unique (shop_id, id)` if anything points at it, and two-column
+  foreign keys to its parents. See `server/auth/shop.ts` and the Tenancy section of CLAUDE.md.
 - Wrap per-request reads that several components share in React `cache()`.
 - Filters come from `searchParams` (a Promise in Next 16): `const { from } = await searchParams`.
 - Money and quantity columns use `numeric(..., { mode: "number" })`, so they arrive as numbers.
@@ -64,13 +70,14 @@ Use `routes.ui.*` in `<Link href>`, `router.push()` and `redirect()`.
 ```typescript
 // server/inventory/queries.ts
 import "server-only";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { inventoryItems } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
 
-export async function listInventoryItems() {
+export async function listInventoryItems(shopId: ShopId) {
   return getDb().query.inventoryItems.findMany({
-    where: eq(inventoryItems.isActive, true),
+    where: and(eq(inventoryItems.shopId, shopId), eq(inventoryItems.isActive, true)),
     orderBy: [asc(inventoryItems.name)],
   });
 }
@@ -78,11 +85,13 @@ export async function listInventoryItems() {
 
 ```tsx
 // app/(app)/(admin)/inventory/page.tsx
+import { requireShopAdmin } from "@/server/auth/dal";
 import { listInventoryItems } from "@/server/inventory/queries";
 import InventoryList from "@/components/inventory";
 
 export default async function InventoryPage() {
-  const items = await listInventoryItems();
+  const { shopId } = await requireShopAdmin();
+  const items = await listInventoryItems(shopId);
   return <InventoryList items={items} />;
 }
 ```
@@ -93,7 +102,8 @@ export default async function InventoryPage() {
 
 Actions live in `app/(app)/<feature>/actions.ts` with `"use server"` at the top. Every action:
 
-1. **Guards** first: `const user = await requireAdmin()` or `await getCurrentUser()`.
+1. **Guards** first: `const user = await requireShopAdmin()` or `await requireShopUser()`, and
+   pass `user.shopId` (or `user`) to the service.
 2. **Parses** its input (plain object argument or `FormData`) and **validates with yup** using
    `validateForm(schema, values)` from `@/utils/validation` — the same `schema.ts` the client uses.
 3. **Calls the service**, which owns the business rules and the transaction.
@@ -108,7 +118,7 @@ Actions live in `app/(app)/<feature>/actions.ts` with `"use server"` at the top.
 import { revalidatePath } from "next/cache";
 import { inventoryItemSchema } from "@/components/inventory/schema";
 import { createInventoryItem } from "@/server/inventory/service";
-import { requireAdmin } from "@/server/auth/dal";
+import { requireShopAdmin } from "@/server/auth/dal";
 import { isServiceError } from "@/server/errors";
 import { fail, ok, type ActionResult } from "@/utils/action-result";
 import { routes } from "@/utils/routes";
@@ -117,13 +127,13 @@ import { validateForm } from "@/utils/validation";
 export async function createInventoryItemAction(
   input: { name: string; baseUnit: string; lowStockThreshold?: number }
 ): Promise<ActionResult<{ id: number }>> {
-  const user = await requireAdmin();
+  const user = await requireShopAdmin();
 
   const fieldErrors = await validateForm(inventoryItemSchema, input);
   if (Object.keys(fieldErrors).length) return fail("Please fix the highlighted fields", fieldErrors);
 
   try {
-    const item = await createInventoryItem(input, user.id);
+    const item = await createInventoryItem(user.shopId, input, user.id);
     revalidatePath(routes.ui.inventory);
     return ok({ id: item.id });
   } catch (error) {
@@ -176,7 +186,9 @@ For plain `<form action={...}>` submissions (sign-in, sign-out) use `useActionSt
 `app/api/**/route.ts` exists only for responses that must be fetched by URL: ESC/POS receipt
 bytes for the printer bridge, CSV exports. Rules:
 
-- First line: `const session = await getSession()`; return `401` when null, `403` for role.
+- First lines: `const signedIn = await loadSessionUser()` (re-checks the user and their shop in
+  the database), `401` when null; `const user = asShopUser(signedIn)`, `403` when null or the
+  role is wrong; then only `user.shopId`-scoped queries.
 - `params` is a Promise: `const { id } = await ctx.params`.
 - Return a standard `Response` (`new Response(bytes, { headers })`).
 - The proxy skips `/api/*`, so the handler is the only guard.

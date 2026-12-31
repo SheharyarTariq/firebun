@@ -34,6 +34,12 @@ export interface CartLine {
 }
 
 export interface CartState {
+  /**
+   * The shop this cart was rung up in. localStorage belongs to the browser, not the account,
+   * so a phone signed into another shop must not inherit it (`bindShop`). Null only for a
+   * cart saved before shops existed.
+   */
+  shopId: number | null;
   /** Sent with the order so a double tap cannot create two orders. */
   clientId: string;
   lines: CartLine[];
@@ -61,6 +67,8 @@ export interface CartState {
   setCustomer: (patch: Partial<Pick<CartState, "customerId" | "customerName" | "customerPhone" | "deliveryAddress">>) => void;
   setNote: (note: string) => void;
   setPaymentMethod: (method: PaymentMethod | null) => void;
+  /** Keeps the cart only if it belongs to `shopId`; otherwise starts an empty one for it. */
+  bindShop: (shopId: number) => void;
   clear: () => void;
 }
 
@@ -99,6 +107,7 @@ export const useCart = create<CartState>()(
   persist(
     (set) => ({
       ...emptyOrder(),
+      shopId: null,
 
       addLine: (line) =>
         set((state) => {
@@ -153,6 +162,13 @@ export const useCart = create<CartState>()(
       setCustomer: (patch) => set(patch),
       setNote: (note) => set({ note }),
       setPaymentMethod: (method) => set({ paymentMethod: method }),
+      bindShop: (shopId) =>
+        set((state) => {
+          if (state.shopId === shopId) return state;
+          // A cart from before shops existed can only be the first shop's: keep it.
+          if (state.shopId === null) return { shopId };
+          return { ...emptyOrder(), shopId };
+        }),
       clear: () => set(emptyOrder()),
     }),
     {
@@ -169,6 +185,7 @@ export const useCart = create<CartState>()(
       },
       partialize: (state) => ({
         savedAt: Date.now(),
+        shopId: state.shopId,
         clientId: state.clientId,
         lines: state.lines,
         orderType: state.orderType,

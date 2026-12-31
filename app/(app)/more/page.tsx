@@ -17,13 +17,12 @@ import ListRow from "@/components/common/ListRow";
 import PageHeader from "@/components/layout/page-header";
 import PageBody from "@/components/layout/page-body";
 import ChangePasswordSheet from "@/components/more/change-password-sheet";
-import DangerZone from "@/components/more/danger-zone";
 import SignOutButton from "@/components/more/sign-out-button";
 import InstallCard from "@/components/pwa/install-card";
 import { config } from "@/config";
-import { getCurrentUser } from "@/server/auth/dal";
+import { requireShopUser } from "@/server/auth/dal";
 import { getTodaySnapshot } from "@/server/finance/queries";
-import { getTodayBusinessDate } from "@/server/settings/queries";
+import { getSettings, getTodayBusinessDate } from "@/server/settings/queries";
 import { formatMoney } from "@/utils/helper";
 import { routes } from "@/utils/routes";
 
@@ -79,8 +78,11 @@ const COMMON_LINKS: MoreLink[] = [
 ];
 
 export default async function MorePage() {
-  const user = await getCurrentUser();
-  const today = user.role === "admin" ? await getTodaySnapshot(await getTodayBusinessDate()) : null;
+  const user = await requireShopUser();
+  const [settings, today] = await Promise.all([
+    getSettings(user.shopId),
+    user.role === "admin" ? getTodaySnapshot(user.shopId, await getTodayBusinessDate(user.shopId)) : null,
+  ]);
   const links = user.role === "admin" ? [...ADMIN_LINKS, ...COMMON_LINKS] : COMMON_LINKS;
   const initials = user.name
     .split(" ")
@@ -92,7 +94,8 @@ export default async function MorePage() {
 
   return (
     <>
-      <PageHeader title="More" />
+      {/* The shop's own name: everyone signs in on the same page, so say whose app this is. */}
+      <PageHeader title="More" subtitle={settings.shopName} />
       <PageBody gap={4}>
         <Card className="flex items-center gap-3">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand/25 text-base font-semibold text-brand-text">
@@ -129,7 +132,7 @@ export default async function MorePage() {
             </span>
             {today.pendingOrders > 0 && (
               <span className="mt-2 block text-xs text-warning-bg">
-                {today.pendingOrders} delivery order{today.pendingOrders === 1 ? "" : "s"} unpaid · {formatMoney(today.pendingAmount)}
+                {today.pendingOrders} order{today.pendingOrders === 1 ? "" : "s"} unpaid · {formatMoney(today.pendingAmount)}
               </span>
             )}
           </Link>
@@ -155,9 +158,6 @@ export default async function MorePage() {
           <ChangePasswordSheet />
           <SignOutButton action={signOutAction} />
         </div>
-
-        {/* TEMPORARY — setup tool; see server/maintenance/clear-data.ts to remove it. */}
-        {user.role === "admin" && <DangerZone />}
 
         <p className="text-center text-xs text-muted">{config.appName} · v0.1</p>
       </PageBody>

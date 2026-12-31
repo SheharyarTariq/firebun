@@ -1,5 +1,5 @@
 import "server-only";
-import { and, count, desc, eq, gte, isNull, lte, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, lte, sql, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   expenses,
@@ -9,7 +9,14 @@ import {
   orders,
   stockMovements,
 } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
 import { rangeDays, shiftIsoDate, type DateRange } from "@/utils/helper";
+
+/**
+ * One shop's figures. Every query filters on the shop; ingredient cost joins a sale movement
+ * to its order on both the order id and the shop, since `reference_id` is not a foreign key.
+ * The platform's cross-shop figures live in `server/platform/queries.ts`, on the same rules.
+ */
 
 const n = (v: string | number | null | undefined) => Number(v ?? 0);
 
@@ -43,21 +50,56 @@ export interface FinanceReport {
   recentPurchases: { id: number; date: string; item: string; qty: number; unit: string; total: number; supplier: string | null; voided: boolean }[];
 }
 
+/**
+ * The ledger rows that make up an order's ingredient cost: its sales, net of the reversals an
+ * edit writes when it puts the old deduction back. Counting sales alone charged an edited
+ * order for every version of it — 3 burgers edited to 1 cost four burgers' cheese.
+ */
+export const orderCostRows = inArray(stockMovements.type, ["sale", "sale_reversal"]);
+
+/**
+ * Top sellers group by the name on the order line, case-blind: lines sold before names went
+ * to capitals say "Zinger Burger", later ones "ZINGER BURGER", and they are one item.
+ */
+const lineName = sql<string>`upper(${orderItems.nameSnapshot})`;
+const lineVariant = sql<string>`upper(${orderItems.variantNameSnapshot})`;
+
+/** A sale movement belongs to the order it names, in the same shop. */
+const saleOfOrder = and(
+  eq(stockMovements.referenceType, "order"),
+  eq(stockMovements.referenceId, orders.id),
+  eq(stockMovements.shopId, orders.shopId)
+);
+
 /** Income, ingredient cost and expenses for a range — enough for a headline comparison. */
-async function getPeriodTotals(range: DateRange): Promise<{ income: number; orders: number; profit: number }> {
+async function getPeriodTotals(
+  shopId: ShopId,
+  range: DateRange
+): Promise<{ income: number; orders: number; profit: number }> {
   const db = getDb();
-  const completed = and(gte(orders.businessDate, range.from), lte(orders.businessDate, range.to), eq(orders.status, "completed"));
+  const completed = and(
+    eq(orders.shopId, shopId),
+    gte(orders.businessDate, range.from),
+    lte(orders.businessDate, range.to),
+    eq(orders.status, "completed")
+  );
   const [[sales], [cogs], [spend]] = await Promise.all([
     db.select({ orders: count(), income: sum(orders.total) }).from(orders).where(completed),
     db
       .select({ cost: sql<string>`coalesce(sum(-${stockMovements.quantityDelta} * coalesce(${stockMovements.unitCost}, 0)), 0)` })
       .from(stockMovements)
-      .innerJoin(orders, and(eq(stockMovements.referenceType, "order"), eq(stockMovements.referenceId, orders.id)))
-      .where(and(completed, eq(stockMovements.type, "sale"))),
+      .innerJoin(orders, saleOfOrder)
+      .where(and(completed, orderCostRows)),
     db
       .select({ total: sum(expenses.amount) })
       .from(expenses)
-      .where(and(gte(expenses.expenseDate, range.from), lte(expenses.expenseDate, range.to))),
+      .where(
+        and(
+          eq(expenses.shopId, shopId),
+          gte(expenses.expenseDate, range.from),
+          lte(expenses.expenseDate, range.to)
+        )
+      ),
   ]);
   const income = n(sales?.income);
   return { income, orders: sales?.orders ?? 0, profit: income - n(cogs?.cost) - n(spend?.total) };
@@ -70,23 +112,38 @@ export function previousRange(range: DateRange): DateRange {
 }
 
 /** What the More tab shows admins at a glance for today. */
-export async function getTodaySnapshot(today: string) {
+export async function getTodaySnapshot(shopId: ShopId, today: string) {
   const range = { from: today, to: today };
   const [totals, [pending]] = await Promise.all([
-    getPeriodTotals(range),
+    getPeriodTotals(shopId, range),
     getDb()
       .select({ orders: count(), amount: sum(orders.total) })
       .from(orders)
-      .where(and(eq(orders.businessDate, today), eq(orders.status, "pending"))),
+      .where(
+        and(
+          eq(orders.shopId, shopId),
+          eq(orders.businessDate, today),
+          eq(orders.status, "pending")
+        )
+      ),
   ]);
   return { ...totals, pendingOrders: pending?.orders ?? 0, pendingAmount: n(pending?.amount) };
 }
 
 export type TodaySnapshot = Awaited<ReturnType<typeof getTodaySnapshot>>;
 
-export async function getFinanceReport(range: DateRange): Promise<FinanceReport> {
+export async function getFinanceReport(shopId: ShopId, range: DateRange): Promise<FinanceReport> {
   const db = getDb();
-  const inRange = and(gte(orders.businessDate, range.from), lte(orders.businessDate, range.to));
+  const inRange = and(
+    eq(orders.shopId, shopId),
+    gte(orders.businessDate, range.from),
+    lte(orders.businessDate, range.to)
+  );
+  const purchasesInRange = and(
+    eq(inventoryPurchases.shopId, shopId),
+    gte(inventoryPurchases.purchaseDate, range.from),
+    lte(inventoryPurchases.purchaseDate, range.to)
+  );
   const completed = and(inRange, eq(orders.status, "completed"));
   const prior = previousRange(range);
 
@@ -122,17 +179,17 @@ export async function getFinanceReport(range: DateRange): Promise<FinanceReport>
     db
       .select({ count: count(), total: sum(inventoryPurchases.totalCost) })
       .from(inventoryPurchases)
-      .where(
-        and(
-          gte(inventoryPurchases.purchaseDate, range.from),
-          lte(inventoryPurchases.purchaseDate, range.to),
-          isNull(inventoryPurchases.voidedAt)
-        )
-      ),
+      .where(and(purchasesInRange, isNull(inventoryPurchases.voidedAt))),
     db
       .select({ category: expenses.category, count: count(), total: sum(expenses.amount) })
       .from(expenses)
-      .where(and(gte(expenses.expenseDate, range.from), lte(expenses.expenseDate, range.to)))
+      .where(
+        and(
+          eq(expenses.shopId, shopId),
+          gte(expenses.expenseDate, range.from),
+          lte(expenses.expenseDate, range.to)
+        )
+      )
       .groupBy(expenses.category)
       .orderBy(desc(sum(expenses.amount))),
     db
@@ -140,8 +197,8 @@ export async function getFinanceReport(range: DateRange): Promise<FinanceReport>
         cost: sql<string>`coalesce(sum(-${stockMovements.quantityDelta} * coalesce(${stockMovements.unitCost}, 0)), 0)`,
       })
       .from(stockMovements)
-      .innerJoin(orders, and(eq(stockMovements.referenceType, "order"), eq(stockMovements.referenceId, orders.id)))
-      .where(and(completed, eq(stockMovements.type, "sale"))),
+      .innerJoin(orders, saleOfOrder)
+      .where(and(completed, orderCostRows)),
     db
       .select({ date: orders.businessDate, orders: count(), income: sum(orders.total) })
       .from(orders)
@@ -150,15 +207,15 @@ export async function getFinanceReport(range: DateRange): Promise<FinanceReport>
       .orderBy(desc(orders.businessDate)),
     db
       .select({
-        name: orderItems.nameSnapshot,
-        variant: orderItems.variantNameSnapshot,
+        name: lineName,
+        variant: lineVariant,
         quantity: sum(orderItems.quantity),
         revenue: sum(orderItems.lineTotal),
       })
       .from(orderItems)
       .innerJoin(orders, eq(orders.id, orderItems.orderId))
       .where(and(completed, isNull(orderItems.parentOrderItemId)))
-      .groupBy(orderItems.nameSnapshot, orderItems.variantNameSnapshot)
+      .groupBy(lineName, lineVariant)
       // By revenue: the bars are drawn by revenue, so ranking by quantity made them look shuffled.
       .orderBy(desc(sum(orderItems.lineTotal)), desc(sum(orderItems.quantity)))
       .limit(10),
@@ -176,11 +233,11 @@ export async function getFinanceReport(range: DateRange): Promise<FinanceReport>
       })
       .from(inventoryPurchases)
       .innerJoin(inventoryItems, eq(inventoryItems.id, inventoryPurchases.inventoryItemId))
-      .where(and(gte(inventoryPurchases.purchaseDate, range.from), lte(inventoryPurchases.purchaseDate, range.to)))
+      .where(purchasesInRange)
       .orderBy(desc(inventoryPurchases.purchasedAt), desc(inventoryPurchases.id))
       // A preview; the Purchases tab lists the whole period.
       .limit(5),
-    getPeriodTotals(prior),
+    getPeriodTotals(shopId, prior),
   ]);
 
   const income = n(salesRow?.income);
@@ -236,9 +293,13 @@ export interface PageWindow {
   offset: number;
 }
 
-export async function exportOrders(range: DateRange, page?: PageWindow) {
+export async function exportOrders(shopId: ShopId, range: DateRange, page?: PageWindow) {
   return getDb().query.orders.findMany({
-    where: and(gte(orders.businessDate, range.from), lte(orders.businessDate, range.to)),
+    where: and(
+      eq(orders.shopId, shopId),
+      gte(orders.businessDate, range.from),
+      lte(orders.businessDate, range.to)
+    ),
     orderBy: [orders.businessDate, orders.dailySeq],
     with: { createdByUser: { columns: { name: true } } },
     limit: page?.limit,
@@ -246,7 +307,7 @@ export async function exportOrders(range: DateRange, page?: PageWindow) {
   });
 }
 
-export async function exportPurchases(range: DateRange, page?: PageWindow) {
+export async function exportPurchases(shopId: ShopId, range: DateRange, page?: PageWindow) {
   const query = getDb()
     .select({
       id: inventoryPurchases.id,
@@ -265,15 +326,25 @@ export async function exportPurchases(range: DateRange, page?: PageWindow) {
     })
     .from(inventoryPurchases)
     .innerJoin(inventoryItems, eq(inventoryItems.id, inventoryPurchases.inventoryItemId))
-    .where(and(gte(inventoryPurchases.purchaseDate, range.from), lte(inventoryPurchases.purchaseDate, range.to)))
+    .where(
+      and(
+        eq(inventoryPurchases.shopId, shopId),
+        gte(inventoryPurchases.purchaseDate, range.from),
+        lte(inventoryPurchases.purchaseDate, range.to)
+      )
+    )
     .orderBy(inventoryPurchases.purchaseDate, inventoryPurchases.id)
     .$dynamic();
   return page ? query.limit(page.limit).offset(page.offset) : query;
 }
 
-export async function exportExpenses(range: DateRange, page?: PageWindow) {
+export async function exportExpenses(shopId: ShopId, range: DateRange, page?: PageWindow) {
   return getDb().query.expenses.findMany({
-    where: and(gte(expenses.expenseDate, range.from), lte(expenses.expenseDate, range.to)),
+    where: and(
+      eq(expenses.shopId, shopId),
+      gte(expenses.expenseDate, range.from),
+      lte(expenses.expenseDate, range.to)
+    ),
     orderBy: [expenses.expenseDate, expenses.id],
     with: { createdByUser: { columns: { name: true } } },
     limit: page?.limit,
@@ -286,7 +357,7 @@ export type PurchaseExportRow = Awaited<ReturnType<typeof exportPurchases>>[numb
 export type ExpenseExportRow = Awaited<ReturnType<typeof exportExpenses>>[number];
 
 /** Row count and totals for a whole period, for the header and footer of the Orders tab. */
-export async function getOrdersSummary(range: DateRange) {
+export async function getOrdersSummary(shopId: ShopId, range: DateRange) {
   const [row] = await getDb()
     .select({
       rows: count(),
@@ -299,7 +370,13 @@ export async function getOrdersSummary(range: DateRange) {
       total: sql<string>`coalesce(sum(${orders.total}) filter (where ${orders.status} = 'completed'), 0)`,
     })
     .from(orders)
-    .where(and(gte(orders.businessDate, range.from), lte(orders.businessDate, range.to)));
+    .where(
+      and(
+        eq(orders.shopId, shopId),
+        gte(orders.businessDate, range.from),
+        lte(orders.businessDate, range.to)
+      )
+    );
   return {
     rows: row?.rows ?? 0,
     paid: n(row?.paid),
@@ -312,7 +389,7 @@ export async function getOrdersSummary(range: DateRange) {
   };
 }
 
-export async function getPurchasesSummary(range: DateRange) {
+export async function getPurchasesSummary(shopId: ShopId, range: DateRange) {
   const [row] = await getDb()
     .select({
       rows: count(),
@@ -320,14 +397,26 @@ export async function getPurchasesSummary(range: DateRange) {
       total: sql<string>`coalesce(sum(${inventoryPurchases.totalCost}) filter (where ${inventoryPurchases.voidedAt} is null), 0)`,
     })
     .from(inventoryPurchases)
-    .where(and(gte(inventoryPurchases.purchaseDate, range.from), lte(inventoryPurchases.purchaseDate, range.to)));
+    .where(
+      and(
+        eq(inventoryPurchases.shopId, shopId),
+        gte(inventoryPurchases.purchaseDate, range.from),
+        lte(inventoryPurchases.purchaseDate, range.to)
+      )
+    );
   return { rows: row?.rows ?? 0, voided: n(row?.voided), total: n(row?.total) };
 }
 
-export async function getExpensesSummary(range: DateRange) {
+export async function getExpensesSummary(shopId: ShopId, range: DateRange) {
   const [row] = await getDb()
     .select({ rows: count(), total: sum(expenses.amount) })
     .from(expenses)
-    .where(and(gte(expenses.expenseDate, range.from), lte(expenses.expenseDate, range.to)));
+    .where(
+      and(
+        eq(expenses.shopId, shopId),
+        gte(expenses.expenseDate, range.from),
+        lte(expenses.expenseDate, range.to)
+      )
+    );
   return { rows: row?.rows ?? 0, total: n(row?.total) };
 }

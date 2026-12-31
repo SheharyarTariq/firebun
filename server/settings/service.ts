@@ -2,6 +2,7 @@ import "server-only";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { settings, type Settings } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
 import { ServiceError } from "@/server/errors";
 import { roundMoney } from "@/utils/helper";
 
@@ -27,14 +28,20 @@ const clean = (value: string | null | undefined): string | null => {
   return v ? v : null;
 };
 
-export async function updateSettings(input: SettingsInput, actorId: number): Promise<Settings> {
+export async function updateSettings(
+  shopId: ShopId,
+  input: SettingsInput,
+  actorId: number
+): Promise<Settings> {
   if (![32, 42, 48].includes(input.charsPerLine)) {
     throw new ServiceError("Characters per line must be 32, 42 or 48.", { charsPerLine: "Invalid" });
   }
+  const shopName = input.shopName.trim();
+  if (!shopName) throw new ServiceError("Enter the shop's name.", { shopName: "Required" });
   const [row] = await getDb()
     .update(settings)
     .set({
-      shopName: input.shopName.trim() || "Fire Bun",
+      shopName,
       phone: clean(input.phone),
       phone2: clean(input.phone2),
       address: clean(input.address),
@@ -51,7 +58,7 @@ export async function updateSettings(input: SettingsInput, actorId: number): Pro
       updatedAt: new Date(),
       updatedBy: actorId,
     })
-    .where(eq(settings.id, 1))
+    .where(eq(settings.shopId, shopId))
     .returning();
   if (!row) throw new ServiceError("Settings row is missing.");
   return row;

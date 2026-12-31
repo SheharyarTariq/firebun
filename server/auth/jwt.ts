@@ -1,9 +1,16 @@
 import { SignJWT, jwtVerify } from "jose";
 import type { UserRole } from "@/db/schema/users";
 
+/** Kept here rather than imported so the proxy bundle stays free of the Drizzle schema. */
+const ROLES: readonly string[] = ["admin", "staff", "super_admin"] satisfies readonly UserRole[];
+
 /**
  * Pure JWT helpers (no Next.js imports) so `proxy.ts` can verify the session cookie
  * without pulling in server-only modules.
+ *
+ * The token carries no shop: `getCurrentUser` reads the user's shop from the database on
+ * every request (a login never changes shop, and the lookup also catches a suspended shop).
+ * The role in here is only for the proxy's optimistic redirects.
  */
 export interface SessionPayload {
   /** users.id as a string */
@@ -43,7 +50,8 @@ export async function verifySessionToken(
     const { payload } = await jwtVerify(token, getKey(), { algorithms: ["HS256"] });
     if (
       typeof payload.sub !== "string" ||
-      (payload.role !== "admin" && payload.role !== "staff") ||
+      typeof payload.role !== "string" ||
+      !ROLES.includes(payload.role) ||
       typeof payload.tv !== "number"
     ) {
       return null;
@@ -51,7 +59,7 @@ export async function verifySessionToken(
     return {
       sub: payload.sub,
       name: typeof payload.name === "string" ? payload.name : "",
-      role: payload.role,
+      role: payload.role as UserRole,
       tv: payload.tv,
     };
   } catch {

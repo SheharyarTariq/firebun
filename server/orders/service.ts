@@ -2,6 +2,7 @@ import "server-only";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { getDb, type DbOrTx } from "@/db";
 import {
+  customers,
   dailyCounters,
   dealSlotOptions,
   dealSlots,
@@ -15,7 +16,8 @@ import {
   type OrderType,
   type PaymentMethod,
 } from "@/db/schema";
-import type { CurrentUser } from "@/server/auth/dal";
+import type { ShopUser } from "@/server/auth/dal";
+import type { ShopId } from "@/server/auth/shop";
 import { findOrCreateCustomer } from "@/server/customers/service";
 import { ServiceError } from "@/server/errors";
 import { applyMovement, recomputeItem } from "@/server/inventory/service";
@@ -82,14 +84,19 @@ export interface PlaceOrderResult {
 
 // ---------------------------------------------------------------------------
 // Helpers
+//
+// Every helper takes the shop. Variants, deal slots and recipes are only ever read for the
+// order's own shop, so a cart line naming another shop's size is "no longer on the menu"
+// rather than a sale of someone else's food from someone else's stock.
 // ---------------------------------------------------------------------------
 
-async function nextDailySeq(tx: DbOrTx, businessDate: string): Promise<number> {
+/** Order numbers restart every business day, separately for each shop. */
+async function nextDailySeq(tx: DbOrTx, shopId: ShopId, businessDate: string): Promise<number> {
   const [row] = await tx
     .insert(dailyCounters)
-    .values({ businessDate, lastSeq: 1 })
+    .values({ shopId, businessDate, lastSeq: 1 })
     .onConflictDoUpdate({
-      target: dailyCounters.businessDate,
+      target: [dailyCounters.shopId, dailyCounters.businessDate],
       set: { lastSeq: sql`${dailyCounters.lastSeq} + 1` },
     })
     .returning({ lastSeq: dailyCounters.lastSeq });
@@ -110,6 +117,7 @@ interface VariantInfo {
 
 async function loadVariants(
   tx: DbOrTx,
+  shopId: ShopId,
   ids: number[],
 ): Promise<Map<number, VariantInfo>> {
   if (ids.length === 0) return new Map();
@@ -127,7 +135,12 @@ async function loadVariants(
     })
     .from(menuItemVariants)
     .innerJoin(menuItems, eq(menuItems.id, menuItemVariants.menuItemId))
-    .where(inArray(menuItemVariants.id, [...new Set(ids)]));
+    .where(
+      and(
+        inArray(menuItemVariants.id, [...new Set(ids)]),
+        eq(menuItemVariants.shopId, shopId),
+      ),
+    );
   return new Map(rows.map((r) => [r.id, r]));
 }
 
@@ -157,6 +170,7 @@ function assertSellable(
 /** Writes the parent lines and any deal children, with their price snapshots. */
 async function insertOrderLines(
   tx: DbOrTx,
+  shopId: ShopId,
   orderId: number,
   prepared: PreparedLine[],
 ) {
@@ -164,6 +178,7 @@ async function insertOrderLines(
     const [parent] = await tx
       .insert(orderItems)
       .values({
+        shopId,
         orderId,
         menuItemId: line.variant.menuItemId,
         variantId: line.variant.id,
@@ -179,6 +194,7 @@ async function insertOrderLines(
     if (line.children.length > 0) {
       await tx.insert(orderItems).values(
         line.children.map((child) => ({
+          shopId,
           orderId,
           parentOrderItemId: parent.id,
           dealSlotId: child.slotId,
@@ -199,6 +215,7 @@ async function insertOrderLines(
 /** Σ recipe × quantity over every leaf line, plus a deal's own recipe rows. */
 async function ingredientNeeds(
   tx: DbOrTx,
+  shopId: ShopId,
   prepared: PreparedLine[],
 ): Promise<Map<number, number>> {
   const needs = new Map<number, number>();
@@ -220,9 +237,12 @@ async function ingredientNeeds(
     })
     .from(recipes)
     .where(
-      inArray(recipes.variantId, [
-        ...new Set(recipeTargets.map((t) => t.variantId)),
-      ]),
+      and(
+        eq(recipes.shopId, shopId),
+        inArray(recipes.variantId, [
+          ...new Set(recipeTargets.map((t) => t.variantId)),
+        ]),
+      ),
     );
   for (const target of recipeTargets) {
     for (const r of recipeRows) {
@@ -243,6 +263,7 @@ async function ingredientNeeds(
 async function deductIngredients(
   tx: DbOrTx,
   opts: {
+    shopId: ShopId;
     needs: Map<number, number>;
     orderId: number;
     dailySeq: number;
@@ -254,6 +275,7 @@ async function deductIngredients(
     const qty = opts.needs.get(inventoryItemId)!;
     if (qty <= 0) continue;
     const { item } = await applyMovement(tx, {
+      shopId: opts.shopId,
       itemId: inventoryItemId,
       type: "sale",
       delta: -qty,
@@ -279,6 +301,56 @@ async function deductIngredients(
   return warnings;
 }
 
+/**
+ * What an order still has out of stock, per ingredient (lowest item id first): every sale
+ * netted against every reversal it has already had, with the average cost of what is still
+ * out. Editing and cancelling both put stock back through this one reading.
+ *
+ * Reading the `sale` rows alone is the trap: an edit already returned the first deduction, so
+ * replaying it again — as cancelling used to — put that stock back twice (3 burgers edited to
+ * 1 and then cancelled returned 400 g of cheese for the 300 g taken).
+ */
+async function stockStillOut(
+  tx: DbOrTx,
+  shopId: ShopId,
+  orderId: number,
+): Promise<Map<number, { qty: number; unitCost: number | null }>> {
+  const rows = await tx
+    .select({
+      itemId: stockMovements.inventoryItemId,
+      delta: stockMovements.quantityDelta,
+      unitCost: stockMovements.unitCost,
+    })
+    .from(stockMovements)
+    .where(
+      and(
+        eq(stockMovements.shopId, shopId),
+        eq(stockMovements.referenceType, "order"),
+        eq(stockMovements.referenceId, orderId),
+        inArray(stockMovements.type, ["sale", "sale_reversal"]),
+      ),
+    );
+  const sums = new Map<number, { qty: number; value: number; costed: boolean }>();
+  for (const m of rows) {
+    const s = sums.get(m.itemId) ?? { qty: 0, value: 0, costed: false };
+    // A sale is negative and a reversal positive, so negating sums to "still out".
+    s.qty -= m.delta;
+    s.value -= m.delta * (m.unitCost ?? 0);
+    if (m.unitCost !== null) s.costed = true;
+    sums.set(m.itemId, s);
+  }
+  const out = new Map<number, { qty: number; unitCost: number | null }>();
+  for (const [itemId, s] of [...sums.entries()].sort((a, b) => a[0] - b[0])) {
+    const qty = Math.round((s.qty + Number.EPSILON) * 1e3) / 1e3;
+    if (qty <= 0) continue;
+    out.set(itemId, {
+      qty,
+      unitCost: s.costed ? Math.round((s.value / s.qty + Number.EPSILON) * 1e6) / 1e6 : null,
+    });
+  }
+  return out;
+}
+
 interface PreparedChild {
   variant: VariantInfo;
   slotId: number;
@@ -299,13 +371,14 @@ interface PreparedLine {
  */
 async function prepareLines(
   tx: DbOrTx,
+  shopId: ShopId,
   lines: PlaceOrderLine[],
 ): Promise<PreparedLine[]> {
   const variantIds = lines.flatMap((l) => [
     l.variantId,
     ...(l.dealChoices ?? []).flatMap((s) => s.choices.map((c) => c.variantId)),
   ]);
-  const variants = await loadVariants(tx, variantIds);
+  const variants = await loadVariants(tx, shopId, variantIds);
 
   const dealVariantIds = lines
     .map((l) => l.variantId)
@@ -319,7 +392,12 @@ async function prepareLines(
           quantity: dealSlots.quantity,
         })
         .from(dealSlots)
-        .where(inArray(dealSlots.dealVariantId, dealVariantIds))
+        .where(
+          and(
+            eq(dealSlots.shopId, shopId),
+            inArray(dealSlots.dealVariantId, dealVariantIds),
+          ),
+        )
     : [];
   const optionRows = slotRows.length
     ? await tx
@@ -329,9 +407,12 @@ async function prepareLines(
         })
         .from(dealSlotOptions)
         .where(
-          inArray(
-            dealSlotOptions.slotId,
-            slotRows.map((s) => s.id),
+          and(
+            eq(dealSlotOptions.shopId, shopId),
+            inArray(
+              dealSlotOptions.slotId,
+              slotRows.map((s) => s.id),
+            ),
           ),
         )
     : [];
@@ -407,13 +488,15 @@ async function prepareLines(
 
 export async function placeOrder(
   input: PlaceOrderInput,
-  user: CurrentUser,
+  user: ShopUser,
 ): Promise<PlaceOrderResult> {
   if (input.lines.length === 0) throw new ServiceError("The cart is empty.");
-  const settings = await getSettings();
+  const { shopId } = user;
+  const settings = await getSettings(shopId);
 
   return getDb().transaction(async (tx) => {
-    // 1. Idempotency: the same cart submitted twice returns the first order.
+    // 1. Idempotency: the same cart submitted twice returns the first order. Looked up within
+    //    the shop, so a client id can never return another shop's order.
     const [existing] = await tx
       .select({
         id: orders.id,
@@ -423,7 +506,7 @@ export async function placeOrder(
         status: orders.status,
       })
       .from(orders)
-      .where(eq(orders.clientId, input.clientId));
+      .where(and(eq(orders.clientId, input.clientId), eq(orders.shopId, shopId)));
     if (existing) {
       return {
         orderId: existing.id,
@@ -436,7 +519,7 @@ export async function placeOrder(
       };
     }
 
-    const prepared = await prepareLines(tx, input.lines);
+    const prepared = await prepareLines(tx, shopId, input.lines);
 
     // 3. Money
     const subtotal = roundMoney(prepared.reduce((n, l) => n + l.lineTotal, 0));
@@ -483,9 +566,20 @@ export async function placeOrder(
     // — not just credit. A name with no number has nothing to file it under, so that order keeps
     // its snapshot and belongs to no customer row.
     let customerId = input.customerId ?? null;
-    if (!customerId && input.customerPhone?.trim()) {
+    if (customerId) {
+      // Picked at the counter, so it comes from the browser: it must be this shop's customer.
+      const [known] = await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(and(eq(customers.id, customerId), eq(customers.shopId, shopId)));
+      if (!known) {
+        throw new ServiceError("That customer is no longer on file. Pick them again.", {
+          customerName: "Pick again",
+        });
+      }
+    } else if (input.customerPhone?.trim()) {
       customerId = (
-        await findOrCreateCustomer(tx, {
+        await findOrCreateCustomer(tx, shopId, {
           name: input.customerName,
           phone: input.customerPhone,
         })
@@ -494,12 +588,13 @@ export async function placeOrder(
 
     // 5. Numbering
     const businessDate = businessDateFor(now, settings.businessDayCutoffHour);
-    const dailySeq = await nextDailySeq(tx, businessDate);
+    const dailySeq = await nextDailySeq(tx, shopId, businessDate);
 
     // 6. Insert order + lines
     const [order] = await tx
       .insert(orders)
       .values({
+        shopId,
         clientId: input.clientId,
         businessDate,
         dailySeq,
@@ -527,11 +622,12 @@ export async function placeOrder(
       })
       .returning({ id: orders.id });
 
-    await insertOrderLines(tx, order.id, prepared);
+    await insertOrderLines(tx, shopId, order.id, prepared);
 
     // 7. Inventory
     const warnings = await deductIngredients(tx, {
-      needs: await ingredientNeeds(tx, prepared),
+      shopId,
+      needs: await ingredientNeeds(tx, shopId, prepared),
       orderId: order.id,
       dailySeq,
       createdBy: user.id,
@@ -556,13 +652,13 @@ export async function placeOrder(
 export async function markOrderPaid(
   id: number,
   paymentMethod: PaymentMethod,
-  user: CurrentUser,
+  user: ShopUser,
 ) {
   return getDb().transaction(async (tx) => {
     const [order] = await tx
       .select()
       .from(orders)
-      .where(eq(orders.id, id))
+      .where(and(eq(orders.id, id), eq(orders.shopId, user.shopId)))
       .for("update");
     if (!order) throw new ServiceError("Order not found.");
     if (order.status !== "pending")
@@ -576,9 +672,8 @@ export async function markOrderPaid(
         paidAt: now,
         completedAt: now,
       })
-      .where(eq(orders.id, id))
+      .where(and(eq(orders.id, id), eq(orders.shopId, user.shopId)))
       .returning();
-    void user;
     return updated;
   });
 }
@@ -591,10 +686,14 @@ export async function markOrderPaid(
  * tab badge count `pending` ones, and a customer's balance is the sum of their pending orders,
  * so putting the status back makes all three agree again.
  */
-export async function markOrderUnpaid(id: number, user: CurrentUser) {
-  const settings = await getSettings();
+export async function markOrderUnpaid(id: number, user: ShopUser) {
+  const settings = await getSettings(user.shopId);
   return getDb().transaction(async (tx) => {
-    const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
+    const [order] = await tx
+      .select()
+      .from(orders)
+      .where(and(eq(orders.id, id), eq(orders.shopId, user.shopId)))
+      .for("update");
     if (!order) throw new ServiceError("Order not found.");
     if (order.status === "pending") throw new ServiceError("This order is already unpaid.");
     const denied = editDenialReason(order, user, settings.staffCancelWindowMinutes);
@@ -610,7 +709,7 @@ export async function markOrderUnpaid(id: number, user: CurrentUser) {
         editedAt: new Date(),
         editedBy: user.id,
       })
-      .where(eq(orders.id, id))
+      .where(and(eq(orders.id, id), eq(orders.shopId, user.shopId)))
       .returning();
     return updated;
   });
@@ -628,7 +727,7 @@ export interface CancelOrderInput {
  */
 export function cancelDenialReason(
   order: Pick<Order, "status" | "createdBy" | "createdAt">,
-  user: Pick<CurrentUser, "id" | "role">,
+  user: Pick<ShopUser, "id" | "role">,
   staffCancelWindowMinutes: number,
   now: Date = new Date(),
 ): string | null {
@@ -650,7 +749,7 @@ export function cancelDenialReason(
  */
 export function editDenialReason(
   order: Pick<Order, "status" | "createdBy" | "createdAt">,
-  user: Pick<CurrentUser, "id" | "role">,
+  user: Pick<ShopUser, "id" | "role">,
   staffCancelWindowMinutes: number,
   now: Date = new Date(),
 ): string | null {
@@ -662,6 +761,24 @@ export function editDenialReason(
     return `Staff can change an order within ${staffCancelWindowMinutes} minutes. Ask an admin.`;
   }
   return null;
+}
+
+/**
+ * The order page's single line when someone can neither change nor cancel an order. One rule
+ * blocks both, and staff used to read it twice in a row ("Staff can change an order within 10
+ * minutes…" then "Staff can cancel within 10 minutes…"). Null when either is still allowed.
+ */
+export function changeOrCancelDenialReason(
+  order: Pick<Order, "status" | "createdBy" | "createdAt">,
+  user: Pick<ShopUser, "id" | "role">,
+  staffCancelWindowMinutes: number,
+  now: Date = new Date(),
+): string | null {
+  const cancel = cancelDenialReason(order, user, staffCancelWindowMinutes, now);
+  const edit = editDenialReason(order, user, staffCancelWindowMinutes, now);
+  if (cancel === null || edit === null || order.status === "cancelled") return null;
+  if (order.createdBy !== user.id) return "Only an admin can change or cancel someone else's order.";
+  return `Staff can change or cancel an order within ${staffCancelWindowMinutes} minutes. Ask an admin.`;
 }
 
 export interface EditOrderInput {
@@ -694,20 +811,25 @@ export interface EditOrderResult {
 export async function updateOrderItems(
   id: number,
   input: EditOrderInput,
-  user: CurrentUser,
+  user: ShopUser,
 ): Promise<EditOrderResult> {
   if (input.lines.length === 0) {
     throw new ServiceError("An order needs at least one item. Cancel it instead.");
   }
-  const settings = await getSettings();
+  const { shopId } = user;
+  const settings = await getSettings(shopId);
 
   return getDb().transaction(async (tx) => {
-    const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
+    const [order] = await tx
+      .select()
+      .from(orders)
+      .where(and(eq(orders.id, id), eq(orders.shopId, shopId)))
+      .for("update");
     if (!order) throw new ServiceError("Order not found.");
     const denied = editDenialReason(order, user, settings.staffCancelWindowMinutes);
     if (denied) throw new ServiceError(denied);
 
-    const prepared = await prepareLines(tx, input.lines);
+    const prepared = await prepareLines(tx, shopId, input.lines);
 
     // Money, on the same rules as placing.
     const subtotal = roundMoney(prepared.reduce((n, l) => n + l.lineTotal, 0));
@@ -732,35 +854,18 @@ export async function updateOrderItems(
         : 0;
     const total = roundMoney(subtotal - discount + deliveryCharge);
 
-    // What this order *still* has out of stock, netting every sale against every reversal it
-    // has already had. Reading the raw sale rows instead would re-credit ingredients that an
-    // earlier edit already returned, so a second edit would quietly inflate stock.
-    const movements = await tx
-      .select()
-      .from(stockMovements)
-      .where(
-        and(
-          eq(stockMovements.referenceType, "order"),
-          eq(stockMovements.referenceId, id),
-          inArray(stockMovements.type, ["sale", "sale_reversal"]),
-        ),
-      );
+    // Put back what is still out, at the cost it went out at, so the reversal nets the old
+    // deduction to exactly zero in Finance's ingredient cost.
+    const stillOut = await stockStillOut(tx, shopId, id);
     const oldNeeds = new Map<number, number>();
-    const costOf = new Map<number, number | null>();
-    for (const m of movements) {
-      // A sale is negative and a reversal positive, so negating sums to "still out".
-      oldNeeds.set(m.inventoryItemId, (oldNeeds.get(m.inventoryItemId) ?? 0) - m.quantityDelta);
-      if (m.type === "sale") costOf.set(m.inventoryItemId, m.unitCost);
-    }
-
-    // Put back what is still out, at the cost it went out at.
-    for (const [itemId, outstanding] of [...oldNeeds.entries()].sort((a, b) => a[0] - b[0])) {
-      if (outstanding <= 0) continue;
+    for (const [itemId, { qty, unitCost }] of stillOut) {
+      oldNeeds.set(itemId, qty);
       await applyMovement(tx, {
+        shopId,
         itemId,
         type: "sale_reversal",
-        delta: outstanding,
-        unitCost: costOf.get(itemId) ?? "current",
+        delta: qty,
+        unitCost: unitCost ?? "current",
         referenceType: "order",
         referenceId: id,
         note: `Order #${order.dailySeq} changed`,
@@ -769,12 +874,23 @@ export async function updateOrderItems(
     }
 
     // Children first: parentOrderItemId points at another order_items row.
-    await tx.delete(orderItems).where(and(eq(orderItems.orderId, id), isNotNull(orderItems.parentOrderItemId)));
-    await tx.delete(orderItems).where(eq(orderItems.orderId, id));
-    await insertOrderLines(tx, id, prepared);
+    await tx
+      .delete(orderItems)
+      .where(
+        and(
+          eq(orderItems.shopId, shopId),
+          eq(orderItems.orderId, id),
+          isNotNull(orderItems.parentOrderItemId),
+        ),
+      );
+    await tx
+      .delete(orderItems)
+      .where(and(eq(orderItems.shopId, shopId), eq(orderItems.orderId, id)));
+    await insertOrderLines(tx, shopId, id, prepared);
 
-    const newNeeds = await ingredientNeeds(tx, prepared);
+    const newNeeds = await ingredientNeeds(tx, shopId, prepared);
     const warnings = await deductIngredients(tx, {
+      shopId,
       needs: newNeeds,
       orderId: id,
       dailySeq: order.dailySeq,
@@ -788,6 +904,7 @@ export async function updateOrderItems(
         const wasted = Math.round((oldQty - (newNeeds.get(itemId) ?? 0) + Number.EPSILON) * 1e3) / 1e3;
         if (wasted <= 0) continue;
         await applyMovement(tx, {
+          shopId,
           itemId,
           type: "wastage",
           delta: -wasted,
@@ -810,7 +927,7 @@ export async function updateOrderItems(
         editedAt: new Date(),
         editedBy: user.id,
       })
-      .where(eq(orders.id, id));
+      .where(and(eq(orders.id, id), eq(orders.shopId, shopId)));
 
     return { total, difference: roundMoney(total - order.total), warnings };
   });
@@ -819,14 +936,15 @@ export async function updateOrderItems(
 export async function cancelOrder(
   id: number,
   input: CancelOrderInput,
-  user: CurrentUser,
+  user: ShopUser,
 ) {
-  const settings = await getSettings();
+  const { shopId } = user;
+  const settings = await getSettings(shopId);
   return getDb().transaction(async (tx) => {
     const [order] = await tx
       .select()
       .from(orders)
-      .where(eq(orders.id, id))
+      .where(and(eq(orders.id, id), eq(orders.shopId, shopId)))
       .for("update");
     if (!order) throw new ServiceError("Order not found.");
 
@@ -847,26 +965,18 @@ export async function cancelOrder(
         cancelReason: input.reason.trim(),
         restocked: input.restock,
       })
-      .where(eq(orders.id, id))
+      .where(and(eq(orders.id, id), eq(orders.shopId, shopId)))
       .returning();
 
     if (input.restock) {
-      const sales = await tx
-        .select()
-        .from(stockMovements)
-        .where(
-          and(
-            eq(stockMovements.referenceType, "order"),
-            eq(stockMovements.referenceId, id),
-            eq(stockMovements.type, "sale"),
-          ),
-        );
-      for (const m of sales) {
+      // Only what the order still has out — an edit may already have returned part of it.
+      for (const [itemId, { qty, unitCost }] of await stockStillOut(tx, shopId, id)) {
         await applyMovement(tx, {
-          itemId: m.inventoryItemId,
+          shopId,
+          itemId,
           type: "sale_reversal",
-          delta: -m.quantityDelta,
-          unitCost: m.unitCost,
+          delta: qty,
+          unitCost,
           referenceType: "order",
           referenceId: id,
           note: `Order #${order.dailySeq} cancelled — restocked`,
@@ -888,12 +998,12 @@ export async function cancelOrder(
  * disappear and every affected item is rebuilt from its ledger. The day's numbering keeps
  * its gap. Live orders must be cancelled first so the money side stays honest.
  */
-export async function deleteOrder(id: number): Promise<void> {
+export async function deleteOrder(shopId: ShopId, id: number): Promise<void> {
   await getDb().transaction(async (tx) => {
     const [order] = await tx
       .select()
       .from(orders)
-      .where(eq(orders.id, id))
+      .where(and(eq(orders.id, id), eq(orders.shopId, shopId)))
       .for("update");
     if (!order) throw new ServiceError("Order not found.");
     if (order.status !== "cancelled")
@@ -904,6 +1014,7 @@ export async function deleteOrder(id: number): Promise<void> {
       .from(stockMovements)
       .where(
         and(
+          eq(stockMovements.shopId, shopId),
           eq(stockMovements.referenceType, "order"),
           eq(stockMovements.referenceId, id),
         ),
@@ -913,18 +1024,31 @@ export async function deleteOrder(id: number): Promise<void> {
       .delete(stockMovements)
       .where(
         and(
+          eq(stockMovements.shopId, shopId),
           eq(stockMovements.referenceType, "order"),
           eq(stockMovements.referenceId, id),
         ),
       );
-    await tx.delete(orderItems).where(eq(orderItems.orderId, id));
-    await tx.delete(orders).where(eq(orders.id, id));
+    // Children first: parentOrderItemId points at another order_items row.
+    await tx
+      .delete(orderItems)
+      .where(
+        and(
+          eq(orderItems.shopId, shopId),
+          eq(orderItems.orderId, id),
+          isNotNull(orderItems.parentOrderItemId),
+        ),
+      );
+    await tx
+      .delete(orderItems)
+      .where(and(eq(orderItems.shopId, shopId), eq(orderItems.orderId, id)));
+    await tx.delete(orders).where(and(eq(orders.id, id), eq(orders.shopId, shopId)));
 
     // Item ids ascending, matching placeOrder's lock order.
     for (const { itemId } of [...affected].sort(
       (a, b) => a.itemId - b.itemId,
     )) {
-      await recomputeItem(tx, itemId);
+      await recomputeItem(tx, shopId, itemId);
     }
   });
 }

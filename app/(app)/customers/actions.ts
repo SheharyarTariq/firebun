@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { customerSchema, type CustomerFormInput } from "@/components/customers/schema";
-import { getCurrentUser, requireAdmin } from "@/server/auth/dal";
+import { requireShopAdmin, requireShopUser } from "@/server/auth/dal";
 import { createCustomer, deleteCustomer, updateCustomer } from "@/server/customers/service";
 import { listCustomersForPicker, searchCustomers } from "@/server/customers/queries";
 import { runAction, validatedAction } from "@/server/run-action";
@@ -10,9 +10,9 @@ import type { ActionResult } from "@/utils/action-result";
 
 /** Staff create customers too — it happens mid-order, at the counter. */
 export async function createCustomerAction(input: CustomerFormInput): Promise<ActionResult<{ id: number }>> {
-  await getCurrentUser();
+  const { shopId } = await requireShopUser();
   return validatedAction(customerSchema, input, async () => {
-    const customer = await createCustomer(input);
+    const customer = await createCustomer(shopId, input);
     revalidatePath("/", "layout");
     return { id: customer.id };
   });
@@ -23,17 +23,17 @@ export async function updateCustomerAction(
   id: number,
   input: CustomerFormInput
 ): Promise<ActionResult<void>> {
-  await requireAdmin();
+  const { shopId } = await requireShopAdmin();
   return validatedAction(customerSchema, input, async () => {
-    await updateCustomer(id, input);
+    await updateCustomer(shopId, id, input);
     revalidatePath("/", "layout");
   });
 }
 
 export async function deleteCustomerAction(id: number): Promise<ActionResult<void>> {
-  await requireAdmin();
+  const { shopId } = await requireShopAdmin();
   return runAction(async () => {
-    await deleteCustomer(id);
+    await deleteCustomer(shopId, id);
     revalidatePath("/", "layout");
   });
 }
@@ -46,8 +46,8 @@ export interface PickerCustomer {
 
 /** Typeahead for the counter; returns at most a handful of matches. */
 export async function searchCustomersAction(query: string): Promise<ActionResult<PickerCustomer[]>> {
-  await getCurrentUser();
-  return runAction(async () => searchCustomers(query));
+  const { shopId } = await requireShopUser();
+  return runAction(async () => searchCustomers(shopId, query));
 }
 
 /**
@@ -55,6 +55,6 @@ export async function searchCustomersAction(query: string): Promise<ActionResult
  * opened and filters it in the browser, so typing never waits on the network.
  */
 export async function listCustomersAction(): Promise<ActionResult<PickerCustomer[]>> {
-  await getCurrentUser();
-  return runAction(async () => listCustomersForPicker());
+  const { shopId } = await requireShopUser();
+  return runAction(async () => listCustomersForPicker(shopId));
 }

@@ -19,6 +19,7 @@ import type { MenuCategory } from "@/db/schema";
 import { callAction } from "@/utils/call-action";
 import { validateAndSetErrors } from "@/utils/validation";
 import { categorySchema } from "../schema";
+import { capsName } from "@/utils/helper";
 
 type Category = MenuCategory & { items: { id: number }[] };
 
@@ -58,7 +59,7 @@ export default function CategoryManagerSheet({ open, onOpenChange, categories }:
 
   const handleCreate = async () => {
     if (!(await validateAndSetErrors(categorySchema, { name: newName }, setErrors))) return;
-    run("create", () => callAction(createCategoryAction({ name: newName })), `${newName.trim()} added`);
+    run("create", () => callAction(createCategoryAction({ name: newName })), `${capsName(newName)} added`);
     setNewName("");
   };
 
@@ -120,7 +121,7 @@ export default function CategoryManagerSheet({ open, onOpenChange, categories }:
             label="New category"
             placeholder="e.g. Desserts"
             autoComplete="off"
-            autoCapitalize="words"
+            caps
             value={newName}
             onChange={(e) => {
               setNewName(e.target.value);
@@ -187,7 +188,7 @@ export default function CategoryManagerSheet({ open, onOpenChange, categories }:
             <Input
               label="Name"
               autoComplete="off"
-              autoCapitalize="words"
+              caps
               value={editName}
               onChange={(e) => {
                 setEditName(e.target.value);

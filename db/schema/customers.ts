@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { index, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { createdAt, id, updatedAt } from "./_columns";
+import { shopRef } from "./shops";
 
 /**
  * People the shop knows by name — mainly the ones who take food on credit.
@@ -13,6 +14,7 @@ export const customers = pgTable(
   "customers",
   {
     id: id(),
+    shopId: shopRef(),
     /**
      * Optional: a shop often knows a regular only by their number. The phone below is the
      * identity, so a nameless customer is still a real, findable one — `customerLabel` shows
@@ -27,8 +29,9 @@ export const customers = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    uniqueIndex("customers_phone_idx").on(t.phone),
-    index("customers_name_idx").on(sql`lower(${t.name})`),
+    // One person per number within a shop; another shop has its own book.
+    uniqueIndex("customers_phone_idx").on(t.shopId, t.phone),
+    index("customers_name_idx").on(t.shopId, sql`lower(${t.name})`),
   ]
 ).enableRLS();
 

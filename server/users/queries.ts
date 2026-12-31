@@ -1,9 +1,11 @@
 import "server-only";
-import { asc, desc } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
 
-export async function listUsers() {
+/** A shop's own accounts (admins and staff). */
+export async function listUsers(shopId: ShopId) {
   return getDb()
     .select({
       id: users.id,
@@ -14,6 +16,7 @@ export async function listUsers() {
       createdAt: users.createdAt,
     })
     .from(users)
+    .where(eq(users.shopId, shopId))
     .orderBy(desc(users.isActive), asc(users.name));
 }
 

@@ -37,7 +37,7 @@ export default async function SignInPage({
       <section className="rounded-t-[28px] bg-surface px-5 pt-7 text-foreground pb-safe">
         <div className="mx-auto w-full max-w-sm pb-8">
           <h2 className="text-xl font-semibold">Welcome back</h2>
-          <p className="mb-6 mt-1 text-sm text-muted">Sign in with your staff account.</p>
+          <p className="mb-6 mt-1 text-sm text-muted">Sign in with the email and password you were given.</p>
           <SignIn next={next} />
         </div>
       </section>

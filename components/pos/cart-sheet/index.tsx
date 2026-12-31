@@ -12,11 +12,11 @@ import ConfirmSheet from "@/components/common/ConfirmSheet";
 import Input from "@/components/common/Input";
 import NumberStepper from "@/components/common/NumberStepper";
 import type { OrderType, PaymentMethod } from "@/db/schema/orders";
-import type { UserRole } from "@/db/schema/users";
+import type { ShopRole } from "@/db/schema/users";
 import type { PlaceOrderInput, PlaceOrderResult } from "@/server/orders/service";
 import { callAction } from "@/utils/call-action";
 import { cn } from "@/utils/cn";
-import { formatMoney, roundMoney } from "@/utils/helper";
+import { formatMoney, isDefaultSize, roundMoney } from "@/utils/helper";
 import { validateAndSetErrors } from "@/utils/validation";
 import { cartTotals, useCart, type CartLine } from "../cart-store";
 import { placeOrderSchema } from "../schema";
@@ -26,7 +26,7 @@ interface CartSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   settings: PosSettings;
-  role: UserRole;
+  role: ShopRole;
   /** Runs inside the same tap (auto-print needs the activation window) after the sheet closes. */
   onPlaced: (result: PlaceOrderResult) => Promise<void>;
   /**
@@ -394,11 +394,11 @@ function CartRow({
         <div className="min-w-0 flex-1">
           <p className="font-medium">
             {line.name}
-            {line.variantName !== "Regular" && <span className="text-muted"> · {line.variantName}</span>}
+            {!isDefaultSize(line.variantName) && <span className="text-muted"> · {line.variantName}</span>}
           </p>
           {line.dealChoices.map((slot) => (
             <p key={slot.slotId} className="text-xs text-muted">
-              {slot.choices.map((c) => `${c.quantity > 1 ? `${c.quantity} × ` : ""}${c.itemName}${c.variantName !== "Regular" ? ` (${c.variantName})` : ""}`).join(", ")}
+              {slot.choices.map((c) => `${c.quantity > 1 ? `${c.quantity} × ` : ""}${c.itemName}${!isDefaultSize(c.variantName) ? ` (${c.variantName})` : ""}`).join(", ")}
             </p>
           ))}
           {line.quantity > 1 && <p className="text-xs text-muted tabular-nums">{formatMoney(line.unitPrice)} each</p>}
@@ -434,9 +434,12 @@ function CartRow({
           <Button size="sm" variant="ghost" className="text-muted" aria-label={`${line.note ? "Edit note for" : "Add note to"} ${line.name}`} onClick={() => setEditingNote(true)}>
             <MessageSquarePlus className="h-4 w-4" />
           </Button>
-          <Button size="sm" variant="ghost" className="text-danger" aria-label={`Remove ${line.name}`} onClick={onRemove}>
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          {/* At 1 the stepper's own "−" is already a bin; a second one beside it read as two different things. */}
+          {line.quantity > 1 && (
+            <Button size="sm" variant="ghost" className="text-danger" aria-label={`Remove ${line.name}`} onClick={onRemove}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
     </li>

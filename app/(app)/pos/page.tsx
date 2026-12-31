@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import PosScreen from "@/components/pos";
-import { getCurrentUser } from "@/server/auth/dal";
+import { requireShopUser } from "@/server/auth/dal";
 import { getPosCatalog } from "@/server/orders/queries";
 import { getSettings, getTodayBusinessDate } from "@/server/settings/queries";
 import { formatBusinessDate } from "@/utils/helper";
@@ -8,11 +8,11 @@ import { formatBusinessDate } from "@/utils/helper";
 export const metadata: Metadata = { title: "Counter" };
 
 export default async function PosPage() {
-  const [user, catalog, settings, businessDate] = await Promise.all([
-    getCurrentUser(),
-    getPosCatalog(),
-    getSettings(),
-    getTodayBusinessDate(),
+  const user = await requireShopUser();
+  const [catalog, settings, businessDate] = await Promise.all([
+    getPosCatalog(user.shopId),
+    getSettings(user.shopId),
+    getTodayBusinessDate(user.shopId),
   ]);
 
   return (
@@ -24,7 +24,7 @@ export default async function PosPage() {
         autoPrintOnPlace: settings.autoPrintOnPlace,
         printKitchenCopy: settings.printKitchenCopy,
       }}
-      user={{ name: user.name, role: user.role }}
+      user={{ name: user.name, role: user.role, shopId: user.shopId }}
       businessDateLabel={formatBusinessDate(businessDate)}
     />
   );

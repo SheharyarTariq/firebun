@@ -23,15 +23,7 @@ import Toggle from "@/components/common/Toggle";
 import type { InventoryItem } from "@/db/schema";
 import type { RecipeUsage } from "@/server/inventory/queries";
 import { callAction } from "@/utils/call-action";
-import {
-  DEFAULT_PACK_LABEL,
-  DISPLAY_UNITS_FOR_BASE,
-  formatMoney,
-  fromBaseQty,
-  unitFactor,
-  type BaseUnit,
-  type DisplayUnit,
-} from "@/utils/helper";
+import { type BaseUnit, capsName, DEFAULT_PACK_LABEL, DISPLAY_UNITS_FOR_BASE, type DisplayUnit, formatMoney, fromBaseQty, isDefaultSize, unitFactor } from "@/utils/helper";
 import { routes } from "@/utils/routes";
 import { validateAndSetErrors } from "@/utils/validation";
 import { inventoryItemSchema, type InventoryItemFormInput } from "../schema";
@@ -153,7 +145,7 @@ export default function ItemFormSheet({
         toast.error(result.error);
         return;
       }
-      toast.success(`${name.trim()} ${item ? "updated" : "added"}`);
+      toast.success(`${capsName(name)} ${item ? "updated" : "added"}`);
       onOpenChange(false);
       if (!item && result.data) router.push(routes.ui.inventoryItemDetails(result.data.id));
     });
@@ -192,7 +184,7 @@ export default function ItemFormSheet({
         toast.error(result.error);
         return;
       }
-      toast.success(`${values.name.trim()} archived`);
+      toast.success(`${capsName(values.name)} archived`);
       setIntent(null);
       onOpenChange(false);
       router.push(routes.ui.inventory);
@@ -321,7 +313,7 @@ export default function ItemFormSheet({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium">{r.menuItemName}</span>
                         <span className="block text-xs text-muted">
-                          {r.variantName === "Regular" ? "Recipe" : `${r.variantName} · recipe`}
+                          {isDefaultSize(r.variantName) ? "Recipe" : `${r.variantName} · recipe`}
                           {!r.isLive && " · hidden"}
                         </span>
                       </span>
@@ -369,7 +361,7 @@ export default function ItemFormSheet({
           label="Name"
           placeholder="e.g. Chicken wings"
           autoComplete="off"
-          autoCapitalize="words"
+          caps
           value={name}
           onChange={(e) => {
             setName(e.target.value);

@@ -10,7 +10,7 @@ import Input from "@/components/common/Input";
 import PageHeader from "@/components/layout/page-header";
 import PrinterSheet from "@/components/printing/printer-sheet";
 import { usePrinter } from "@/components/printing/use-printer";
-import type { UserRole } from "@/db/schema/users";
+import type { ShopRole } from "@/db/schema/users";
 import type { CatalogCategory, CatalogItem } from "@/server/orders/queries";
 import type { PlaceOrderResult } from "@/server/orders/service";
 import { formatOrderNumber } from "@/utils/helper";
@@ -33,7 +33,7 @@ export interface PosSettings {
 interface PosScreenProps {
   catalog: CatalogCategory[];
   settings: PosSettings;
-  user: { name: string; role: UserRole };
+  user: { name: string; role: ShopRole; shopId: number };
   /** Shop-local business date, shown in the header. */
   businessDateLabel: string;
 }
@@ -164,6 +164,9 @@ export default function PosScreen({ catalog: serverCatalog, settings, user, busi
   };
 
   const dismissPlaced = useCallback(() => setPlaced(null), []);
+
+  // A cart saved in this browser by another shop's account is dropped, not offered here.
+  useEffect(() => useCart.getState().bindShop(user.shopId), [user.shopId]);
 
   // The confirmation strip makes way as soon as the next order starts.
   useEffect(

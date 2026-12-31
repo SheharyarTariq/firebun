@@ -6,25 +6,19 @@ import SectionHeading from "@/components/common/SectionHeading";
 import { BarList, DayColumns } from "@/components/finance/charts";
 import type { FinanceReport } from "@/server/finance/queries";
 import { cn } from "@/utils/cn";
-import {
-  formatBusinessDate,
-  formatMoney,
-  formatSignedMoney,
-  periodSearch,
-  rangeDays,
-  shiftIsoDate,
-  type PeriodPreset,
-} from "@/utils/helper";
+import { formatBusinessDate, formatMoney, formatSignedMoney, isDefaultSize, type PeriodPreset, periodSearch, rangeDays, shiftIsoDate } from "@/utils/helper";
 import { routes } from "@/utils/routes";
 
 interface FinanceReportViewProps {
   report: FinanceReport;
   /** Keeps the period on the links into the Orders / Purchases / Expenses tabs. */
   preset: PeriodPreset;
+  /** Off on the platform's read-only view of a shop: those tabs are the shop's own screens. */
+  tabLinks?: boolean;
 }
 
 /** The numbers for one period. Rendered on the server; no interactivity needed. */
-export default function FinanceReportView({ report, preset }: FinanceReportViewProps) {
+export default function FinanceReportView({ report, preset, tabLinks = true }: FinanceReportViewProps) {
   const { range, sales, purchases, expenses, pending, previous } = report;
   const days = rangeDays(range);
   const grossMargin = sales.income > 0 ? Math.round(((sales.income - report.ingredientCost) / sales.income) * 100) : null;
@@ -95,9 +89,11 @@ export default function FinanceReportView({ report, preset }: FinanceReportViewP
         <Row label="Online / transfer" value={formatMoney(sales.online)} muted />
         {report.cancelled > 0 && <Row label="Cancelled orders" value={String(report.cancelled)} muted />}
         <Row label="Average order" value={formatMoney(sales.average)} muted />
-        <CardLink href={tab(routes.ui.financeOrders)}>
-          View {sales.orders + pending.orders + report.cancelled} order{sales.orders + pending.orders + report.cancelled === 1 ? "" : "s"}
-        </CardLink>
+        {tabLinks && (
+          <CardLink href={tab(routes.ui.financeOrders)}>
+            View {sales.orders + pending.orders + report.cancelled} order{sales.orders + pending.orders + report.cancelled === 1 ? "" : "s"}
+          </CardLink>
+        )}
       </Card>
 
       {expenses.byCategory.length > 0 && (
@@ -109,9 +105,11 @@ export default function FinanceReportView({ report, preset }: FinanceReportViewP
             format={formatMoney}
             data={expenses.byCategory.map((c) => ({ key: c.category, label: c.category, value: c.total }))}
           />
-          <CardLink href={tab(routes.ui.financeExpenses)}>
-            View {expenses.count} expense{expenses.count === 1 ? "" : "s"}
-          </CardLink>
+          {tabLinks && (
+            <CardLink href={tab(routes.ui.financeExpenses)}>
+              View {expenses.count} expense{expenses.count === 1 ? "" : "s"}
+            </CardLink>
+          )}
         </Card>
       )}
 
@@ -123,7 +121,7 @@ export default function FinanceReportView({ report, preset }: FinanceReportViewP
             format={formatMoney}
             data={report.topItems.map((item) => ({
               key: `${item.name}-${item.variant}`,
-              label: item.variant === "Regular" ? item.name : `${item.name} · ${item.variant}`,
+              label: isDefaultSize(item.variant) ? item.name : `${item.name} · ${item.variant}`,
               sub: `${item.quantity}×`,
               value: item.revenue,
             }))}
@@ -157,9 +155,11 @@ export default function FinanceReportView({ report, preset }: FinanceReportViewP
             ))}
           </ul>
           {/* The full list lives on its own tab; this card is only a glance. */}
-          <CardLink href={tab(routes.ui.financePurchases)}>
-            View all {purchases.count} purchase{purchases.count === 1 ? "" : "s"} · {formatMoney(purchases.total)}
-          </CardLink>
+          {tabLinks && (
+            <CardLink href={tab(routes.ui.financePurchases)}>
+              View all {purchases.count} purchase{purchases.count === 1 ? "" : "s"} · {formatMoney(purchases.total)}
+            </CardLink>
+          )}
         </Card>
       )}
 

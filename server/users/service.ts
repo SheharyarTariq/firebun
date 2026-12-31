@@ -1,28 +1,66 @@
 import "server-only";
 import { and, count, eq, sql } from "drizzle-orm";
-import { getDb } from "@/db";
-import { expenses, inventoryPurchases, orders, settings, stockMovements, users, type User, type UserRole } from "@/db/schema";
+import { getDb, type DbOrTx } from "@/db";
+import {
+  expenses,
+  inventoryPurchases,
+  orders,
+  settings,
+  SHOP_ROLES,
+  stockMovements,
+  users,
+  type ShopRole,
+  type User,
+} from "@/db/schema";
 import { hashPassword, verifyPassword } from "@/server/auth/password";
+import type { ShopId } from "@/server/auth/shop";
 import { ServiceError } from "@/server/errors";
 import { titleCaseName } from "@/utils/helper";
 
+/**
+ * A shop's own accounts. Every function here is scoped to one shop: an admin manages only
+ * their shop's people, and can only ever grant `admin` or `staff` — never `super_admin`,
+ * which exists only through the seed. The platform area reuses these for a shop's admins.
+ */
 export interface CreateUserInput {
   name: string;
   email: string;
   password: string;
-  role: UserRole;
+  role: ShopRole;
 }
 
 export interface UpdateUserInput {
   name?: string;
-  role?: UserRole;
+  role?: ShopRole;
   isActive?: boolean;
 }
 
-export async function createUser(input: CreateUserInput): Promise<{ id: number }> {
-  const db = getDb();
+/** The role check the database would also make, but with a message instead of a crash. */
+function assertShopRole(role: unknown): asserts role is ShopRole {
+  if (!SHOP_ROLES.includes(role as ShopRole)) {
+    throw new ServiceError("Choose Admin or Staff.", { role: "Invalid" });
+  }
+}
+
+async function activeAdminCount(tx: DbOrTx, shopId: ShopId): Promise<number> {
+  const [{ n }] = await tx
+    .select({ n: count() })
+    .from(users)
+    .where(and(eq(users.shopId, shopId), eq(users.role, "admin"), eq(users.isActive, true)));
+  return n;
+}
+
+/** `db` lets the platform create a shop and its first admin in one transaction. */
+export async function createUser(
+  shopId: ShopId,
+  input: CreateUserInput,
+  db: DbOrTx = getDb()
+): Promise<{ id: number }> {
+  assertShopRole(input.role);
   const email = input.email.trim().toLowerCase();
 
+  // Emails are unique across the platform: the email alone decides which shop a person
+  // signs in to.
   const existing = await db.query.users.findFirst({
     where: sql`lower(${users.email}) = ${email}`,
     columns: { id: true },
@@ -36,6 +74,7 @@ export async function createUser(input: CreateUserInput): Promise<{ id: number }
   const [row] = await db
     .insert(users)
     .values({
+      shopId,
       name: titleCaseName(input.name),
       email,
       passwordHash: await hashPassword(input.password),
@@ -50,12 +89,18 @@ export async function createUser(input: CreateUserInput): Promise<{ id: number }
  * least one active admin. Deactivating or changing a role signs that user out everywhere.
  */
 export async function updateUser(
+  shopId: ShopId,
   id: number,
   input: UpdateUserInput,
   actorId: number
 ): Promise<void> {
+  if (input.role !== undefined) assertShopRole(input.role);
   await getDb().transaction(async (tx) => {
-    const [target] = await tx.select().from(users).where(eq(users.id, id)).for("update");
+    const [target] = await tx
+      .select()
+      .from(users)
+      .where(and(eq(users.id, id), eq(users.shopId, shopId)))
+      .for("update");
     if (!target) throw new ServiceError("User not found.");
 
     const roleChanges = input.role !== undefined && input.role !== target.role;
@@ -69,12 +114,8 @@ export async function updateUser(
       target.role === "admin" &&
       target.isActive &&
       ((roleChanges && input.role !== "admin") || deactivates);
-    if (losesAdmin) {
-      const [{ n }] = await tx
-        .select({ n: count() })
-        .from(users)
-        .where(and(eq(users.role, "admin"), eq(users.isActive, true)));
-      if (n <= 1) throw new ServiceError("There must be at least one active admin.");
+    if (losesAdmin && (await activeAdminCount(tx, shopId)) <= 1) {
+      throw new ServiceError("There must be at least one active admin.");
     }
 
     await tx
@@ -97,10 +138,14 @@ export async function updateUser(
  * recorded a purchase, counted stock or added an expense, that history points at them and
  * the account is deactivated instead.
  */
-export async function deleteUser(id: number, actorId: number): Promise<void> {
+export async function deleteUser(shopId: ShopId, id: number, actorId: number): Promise<void> {
   if (id === actorId) throw new ServiceError("You cannot delete your own account.");
   await getDb().transaction(async (tx) => {
-    const [target] = await tx.select().from(users).where(eq(users.id, id)).for("update");
+    const [target] = await tx
+      .select()
+      .from(users)
+      .where(and(eq(users.id, id), eq(users.shopId, shopId)))
+      .for("update");
     if (!target) throw new ServiceError("User not found.");
 
     const [row] = await tx
@@ -118,12 +163,8 @@ export async function deleteUser(id: number, actorId: number): Promise<void> {
       throw new ServiceError(`${target.name} has records in the app (orders, stock or expenses), so the account cannot be deleted. Deactivate it instead.`);
     }
 
-    if (target.role === "admin" && target.isActive) {
-      const [{ n }] = await tx
-        .select({ n: count() })
-        .from(users)
-        .where(and(eq(users.role, "admin"), eq(users.isActive, true)));
-      if (n <= 1) throw new ServiceError("There must be at least one active admin.");
+    if (target.role === "admin" && target.isActive && (await activeAdminCount(tx, shopId)) <= 1) {
+      throw new ServiceError("There must be at least one active admin.");
     }
 
     await tx.delete(users).where(eq(users.id, id));
@@ -131,7 +172,11 @@ export async function deleteUser(id: number, actorId: number): Promise<void> {
 }
 
 /** Admin sets a new password for someone else; their other sessions are signed out. */
-export async function resetUserPassword(id: number, password: string): Promise<void> {
+export async function resetUserPassword(
+  shopId: ShopId,
+  id: number,
+  password: string
+): Promise<void> {
   const [row] = await getDb()
     .update(users)
     .set({
@@ -139,7 +184,7 @@ export async function resetUserPassword(id: number, password: string): Promise<v
       tokenVersion: sql`${users.tokenVersion} + 1`,
       updatedAt: new Date(),
     })
-    .where(eq(users.id, id))
+    .where(and(eq(users.id, id), eq(users.shopId, shopId)))
     .returning({ id: users.id });
   if (!row) throw new ServiceError("User not found.");
 }

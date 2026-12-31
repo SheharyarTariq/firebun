@@ -2,7 +2,7 @@
 
 import { useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { List, Plus, Trash2 } from "lucide-react";
+import { ImagePlus, List, Plus, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import {
   createCategoryAction,
@@ -18,15 +18,18 @@ import ConfirmSheet from "@/components/common/ConfirmSheet";
 import ListRow from "@/components/common/ListRow";
 import SectionHeading from "@/components/common/SectionHeading";
 import Input from "@/components/common/Input";
+import ItemPicture from "@/components/common/ItemPicture";
 import Select from "@/components/common/Select";
 import Textarea from "@/components/common/Textarea";
 import Toggle from "@/components/common/Toggle";
 import type { MenuCategory, MenuItem, MenuItemKind } from "@/db/schema";
 import type { DealUsage } from "@/server/menu/queries";
 import { callAction } from "@/utils/call-action";
-import { parseNumberInput } from "@/utils/helper";
+import { foodImageLabel, suggestFoodImage } from "@/utils/food-images";
+import { capsName, DEFAULT_SIZE, parseNumberInput } from "@/utils/helper";
 import { routes } from "@/utils/routes";
 import { validateAndSetErrors } from "@/utils/validation";
+import PictureSheet from "../picture-sheet";
 import { createMenuItemSchema, updateMenuItemSchema } from "../schema";
 
 interface ItemFormSheetProps {
@@ -53,7 +56,7 @@ interface VariantRow {
 const NEW_CATEGORY = "__new__";
 
 const SIZE_TEMPLATES: { label: string; sizes: string[] }[] = [
-  { label: "Single price", sizes: ["Regular"] },
+  { label: "Single price", sizes: [DEFAULT_SIZE] },
   { label: "S / M / L / XL", sizes: ["S", "M", "L", "XL"] },
   { label: "S / L", sizes: ["S", "L"] },
 ];
@@ -75,10 +78,14 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
   );
   const [kind, setKind] = useState<MenuItemKind>(item?.kind ?? "single");
   const [description, setDescription] = useState(item?.description ?? "");
-  const [rows, setRows] = useState<VariantRow[]>(() => makeRows(["Regular"]));
+  const [rows, setRows] = useState<VariantRow[]>(() => makeRows([DEFAULT_SIZE]));
   const [isActive, setIsActive] = useState(item?.isActive ?? true);
   const [isAvailable, setIsAvailable] = useState(item?.isAvailable ?? true);
   const [showOnPublicMenu, setShowOnPublicMenu] = useState(item?.showOnPublicMenu ?? true);
+  // Undefined until somebody picks: a new item then follows its name ("ZINGER BURGER" gets the
+  // burger) as it is typed, and a saved item keeps the picture it has.
+  const [pickedImage, setPickedImage] = useState<string | null | undefined>(undefined);
+  const [pickingImage, setPickingImage] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isPending, startTransition] = useTransition();
 
@@ -87,6 +94,16 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
   const [newCategory, setNewCategory] = useState("");
   const [categoryPending, setCategoryPending] = useState(false);
   const newCategoryId = useId();
+
+  const suggestedImage = item
+    ? null
+    : suggestFoodImage({
+        name,
+        kind,
+        description,
+        categoryName: name.trim() ? activeCategories.find((c) => String(c.id) === categoryId)?.name : undefined,
+      });
+  const imageUrl = pickedImage !== undefined ? pickedImage : (item?.imageUrl ?? suggestedImage);
 
   const handleAddCategory = () => {
     const value = newCategory.trim();
@@ -102,7 +119,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
         setErrors((prev) => ({ ...prev, categoryId: result.error }));
         return;
       }
-      // The server title-cases it, so "burgers" comes back as the "Burgers" we select here.
+      // The server saves it in capitals, so "burgers" comes back as the BURGERS we select here.
       setCategoryId(String(result.data.id));
       setNewCategory("");
       setCreatingCategory(false);
@@ -135,6 +152,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
         categoryId: Number(categoryId),
         name,
         description: description.trim() || undefined,
+        imageUrl,
         isActive,
         isAvailable,
         showOnPublicMenu,
@@ -147,7 +165,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
           toast.error(result.error);
           return;
         }
-        toast.success(`${name.trim()} updated`);
+        toast.success(`${capsName(name)} updated`);
         onOpenChange(false);
       });
       return;
@@ -158,8 +176,9 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
       name,
       kind,
       description: description.trim() || undefined,
-      // One size has no name field: it is "Regular", which the bill and cart leave out.
-      variants: rows.map((r) => ({ name: rows.length === 1 ? "Regular" : r.name, price: parseNumberInput(r.price) })),
+      imageUrl,
+      // One size has no name field: it is the default size, which the bill and cart leave out.
+      variants: rows.map((r) => ({ name: rows.length === 1 ? DEFAULT_SIZE : r.name, price: parseNumberInput(r.price) })),
     };
     if (!(await validateAndSetErrors(createMenuItemSchema, values, setErrors))) return;
     startTransition(async () => {
@@ -203,6 +222,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
           categoryId: item.categoryId,
           name: item.name,
           description: item.description ?? undefined,
+          imageUrl: item.imageUrl,
           isActive: false,
           isAvailable: item.isAvailable,
           showOnPublicMenu: item.showOnPublicMenu,
@@ -282,11 +302,21 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
         )}
       </ConfirmSheet>
     )}
+    <PictureSheet
+      open={open && pickingImage}
+      onOpenChange={(next) => !next && setPickingImage(false)}
+      value={imageUrl}
+      onPick={(path) => {
+        setPickedImage(path);
+        setPickingImage(false);
+      }}
+    />
     <BottomSheet
       onSubmit={handleSubmit}
-      open={open && !confirmDelete}
+      open={open && !confirmDelete && !pickingImage}
       onOpenChange={onOpenChange}
       guardUnsaved
+      dirty={pickedImage !== undefined && pickedImage !== (item?.imageUrl ?? null)}
       title={isEdit ? "Edit item" : kind === "deal" ? "New deal" : "New menu item"}
       footer={
         <div className="flex gap-2">
@@ -309,7 +339,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
               value={kind}
               onChange={(next) => {
                 setKind(next);
-                if (next === "deal") setRows(makeRows(["Regular"]));
+                if (next === "deal") setRows(makeRows([DEFAULT_SIZE]));
               }}
               options={[
                 { value: "single", label: "Item" },
@@ -323,7 +353,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
           label="Name"
           placeholder={kind === "deal" ? "e.g. Deal 9" : "e.g. Zinger Burger"}
           autoComplete="off"
-          autoCapitalize="words"
+          caps
           value={name}
           onChange={(e) => {
             setName(e.target.value);
@@ -331,6 +361,25 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
           }}
           error={errors.name}
         />
+
+        <div>
+          <p className="mb-1.5 text-sm font-medium">Picture</p>
+          <div className="flex items-center gap-3">
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-field border border-border bg-surface-raised text-muted">
+              {imageUrl ? <ItemPicture src={imageUrl} className="h-11 w-11" /> : <ImagePlus aria-hidden className="h-6 w-6" />}
+            </span>
+            <p className="min-w-0 flex-1 text-sm">
+              {imageUrl ? foodImageLabel(imageUrl) : <span className="text-muted">No picture</span>}
+              {imageUrl && imageUrl === suggestedImage && pickedImage === undefined && (
+                <span className="block text-xs text-muted">Chosen from the name</span>
+              )}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => setPickingImage(true)}>
+              {imageUrl ? "Change" : "Choose picture"}
+            </Button>
+          </div>
+          {errors.imageUrl && <p className="mt-1 text-xs text-danger">{errors.imageUrl}</p>}
+        </div>
 
         {creatingCategory ? (
           <div>
@@ -358,7 +407,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
                 id={newCategoryId}
                 placeholder="e.g. Burgers"
                 autoComplete="off"
-                autoCapitalize="words"
+                caps
                 value={newCategory}
                 onChange={(e) => {
                   setNewCategory(e.target.value);
@@ -442,7 +491,7 @@ export default function ItemFormSheet({ open, onOpenChange, categories, item, de
                     <Input
                       aria-label="Size name"
                       placeholder="Size"
-                      autoCapitalize="words"
+                      caps
                       value={row.name}
                       onChange={(e) => updateRow(row.key, { name: e.target.value })}
                       containerClassName="w-28"

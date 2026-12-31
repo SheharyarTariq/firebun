@@ -32,6 +32,14 @@ export const routes = {
     financeExpenses: "/finance/expenses",
     users: "/users",
     settings: "/settings",
+
+    // Super admin only: the platform, not any one shop.
+    platform: "/platform",
+    platformNewShop: "/platform/shops/new",
+    platformShop: (id: string | number) => `/platform/shops/${id}`,
+
+    /** Where someone lands after signing in: the platform for the super admin, else the counter. */
+    homeFor: (role: string) => (role === "super_admin" ? "/platform" : "/pos"),
   },
 
   api: {

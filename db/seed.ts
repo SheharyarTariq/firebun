@@ -1,15 +1,17 @@
 /**
- * Idempotent seed: first admin user, the settings row, and the printed menu.
- * Run with `npm run db:seed` after `npm run db:migrate`.
+ * Idempotent seed for the first shop (Fire Bun): its admin, its settings row, the printed menu
+ * and starting inventory — plus the platform's super admin when SEED_SUPER_ADMIN_* is set.
+ * Run with `npm run db:seed` after `npm run db:migrate`. Shops created later from /platform
+ * start empty; nothing here runs for them.
  *
  * Builds its own client (instead of importing db/index.ts) because that module is
  * marked server-only and cannot be imported from a plain Node script.
  */
 import { config as loadEnv } from "dotenv";
-import { count, eq } from "drizzle-orm";
+import { and, asc, count, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { hashPassword } from "@/server/auth/password";
-import { slugify, toBaseQty } from "@/utils/helper";
+import { capsName, DEFAULT_SIZE, slugify, toBaseQty } from "@/utils/helper";
 import { createPgPool } from "./pool";
 import * as schema from "./schema";
 import { INVENTORY_ITEMS } from "./seed-data/inventory";
@@ -30,8 +32,51 @@ function createDb(url: string) {
   return { pool, db: drizzle(pool, { schema, casing: "snake_case" }) };
 }
 
-async function seedAdmin(db: Db["db"]) {
-  const [{ value: userCount }] = await db.select({ value: count() }).from(schema.users);
+/** The first shop. Migration 0008 creates it, so this only inserts on a database built otherwise. */
+async function seedShop(db: Db["db"]): Promise<number> {
+  const [first] = await db.select({ id: schema.shops.id }).from(schema.shops).orderBy(asc(schema.shops.id)).limit(1);
+  if (first) return first.id;
+  const [created] = await db.insert(schema.shops).values({}).returning({ id: schema.shops.id });
+  console.log(`• shops: created shop ${created.id}`);
+  return created.id;
+}
+
+/**
+ * The platform owner. No default password on purpose: this account sees every shop's
+ * figures, so it is only created from SEED_SUPER_ADMIN_EMAIL / SEED_SUPER_ADMIN_PASSWORD.
+ */
+async function seedSuperAdmin(db: Db["db"]) {
+  const existing = await db.query.users.findFirst({
+    where: eq(schema.users.role, "super_admin"),
+    columns: { email: true },
+  });
+  if (existing) {
+    console.log(`• super admin: already present (${existing.email}), skipping`);
+    return;
+  }
+  const email = process.env.SEED_SUPER_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.SEED_SUPER_ADMIN_PASSWORD;
+  if (!email || !password) {
+    console.log("• super admin: none yet — set SEED_SUPER_ADMIN_EMAIL and SEED_SUPER_ADMIN_PASSWORD and re-run");
+    return;
+  }
+  const clash = await db.query.users.findFirst({ where: eq(schema.users.email, email), columns: { id: true } });
+  if (clash) throw new Error(`Seed: ${email} already belongs to a shop account; pick another email for the super admin`);
+  await db.insert(schema.users).values({
+    name: "Super admin",
+    email,
+    passwordHash: await hashPassword(password),
+    role: "super_admin",
+    shopId: null,
+  });
+  console.log(`• super admin: created (${email})`);
+}
+
+async function seedAdmin(db: Db["db"], shopId: number) {
+  const [{ value: userCount }] = await db
+    .select({ value: count() })
+    .from(schema.users)
+    .where(eq(schema.users.shopId, shopId));
   if (userCount > 0) {
     console.log("• users: already present, skipping");
     return;
@@ -40,6 +85,7 @@ async function seedAdmin(db: Db["db"]) {
   const email = (process.env.SEED_ADMIN_EMAIL || "admin@gmail.com").trim().toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD || "Admin@123";
   await db.insert(schema.users).values({
+    shopId,
     name: "Admin",
     email,
     passwordHash: await hashPassword(password),
@@ -48,19 +94,20 @@ async function seedAdmin(db: Db["db"]) {
   console.log(`• users: created admin (${email} / ${password}) — change the password after first sign-in`);
 }
 
-async function seedSettings(db: Db["db"]) {
+async function seedSettings(db: Db["db"], shopId: number) {
   const inserted = await db
     .insert(schema.settings)
-    .values({ id: 1 })
+    .values({ shopId })
     .onConflictDoNothing()
-    .returning({ id: schema.settings.id });
+    .returning({ shopId: schema.settings.shopId });
   console.log(inserted.length ? "• settings: created" : "• settings: already present, skipping");
 }
 
-async function seedMenu(db: Db["db"]) {
+async function seedMenu(db: Db["db"], shopId: number) {
   const [{ value: categoryCount }] = await db
     .select({ value: count() })
-    .from(schema.menuCategories);
+    .from(schema.menuCategories)
+    .where(eq(schema.menuCategories.shopId, shopId));
   if (categoryCount > 0) {
     console.log("• menu: categories already present, skipping");
     return;
@@ -77,7 +124,7 @@ async function seedMenu(db: Db["db"]) {
     for (const category of MENU_CATEGORIES) {
       const [cat] = await tx
         .insert(schema.menuCategories)
-        .values({ name: category.name, sortOrder: categorySort++ })
+        .values({ shopId, name: capsName(category.name), sortOrder: categorySort++ })
         .returning({ id: schema.menuCategories.id });
 
       itemsByCategory.set(
@@ -90,8 +137,9 @@ async function seedMenu(db: Db["db"]) {
         const [row] = await tx
           .insert(schema.menuItems)
           .values({
+            shopId,
             categoryId: cat.id,
-            name: item.name,
+            name: capsName(item.name),
             kind: "single",
             slug: slugify(item.name),
             description: item.description,
@@ -104,8 +152,9 @@ async function seedMenu(db: Db["db"]) {
           const [v] = await tx
             .insert(schema.menuItemVariants)
             .values({
+              shopId,
               menuItemId: row.id,
-              name: variant.name,
+              name: capsName(variant.name),
               price: variant.price,
               sortOrder: variantSort++,
             })
@@ -121,7 +170,7 @@ async function seedMenu(db: Db["db"]) {
     // Deals
     const [dealsCat] = await tx
       .insert(schema.menuCategories)
-      .values({ name: DEALS_CATEGORY, sortOrder: categorySort++ })
+      .values({ shopId, name: capsName(DEALS_CATEGORY), sortOrder: categorySort++ })
       .returning({ id: schema.menuCategories.id });
 
     const resolveOptions = (options: SeedSlotOption[]): number[] => {
@@ -150,8 +199,9 @@ async function seedMenu(db: Db["db"]) {
       const [item] = await tx
         .insert(schema.menuItems)
         .values({
+          shopId,
           categoryId: dealsCat.id,
-          name: deal.name,
+          name: capsName(deal.name),
           kind: "deal",
           slug: slugify(deal.name),
           description: deal.description,
@@ -161,7 +211,7 @@ async function seedMenu(db: Db["db"]) {
 
       const [variant] = await tx
         .insert(schema.menuItemVariants)
-        .values({ menuItemId: item.id, name: "Regular", price: deal.price })
+        .values({ shopId, menuItemId: item.id, name: DEFAULT_SIZE, price: deal.price })
         .returning({ id: schema.menuItemVariants.id });
 
       let slotSort = 0;
@@ -169,8 +219,9 @@ async function seedMenu(db: Db["db"]) {
         const [slotRow] = await tx
           .insert(schema.dealSlots)
           .values({
+            shopId,
             dealVariantId: variant.id,
-            label: slot.label,
+            label: capsName(slot.label),
             quantity: slot.quantity,
             sortOrder: slotSort++,
           })
@@ -178,6 +229,7 @@ async function seedMenu(db: Db["db"]) {
 
         await tx.insert(schema.dealSlotOptions).values(
           resolveOptions(slot.options).map((variantId) => ({
+            shopId,
             slotId: slotRow.id,
             variantId,
           }))
@@ -198,33 +250,36 @@ const round6 = (n: number) => Math.round((n + Number.EPSILON) * 1e6) / 1e6;
  * Inventory items with one pack each as opening stock. Inserts the item and its
  * `opening` ledger row directly (the seed cannot import server-only modules); the
  * cached quantity and average cost are exactly what applyMovement would set for a
- * new item. Skips names that already exist, so reruns are safe.
+ * new item. Only fills an empty inventory, so reruns are safe on a shop that is trading.
  */
-async function seedInventory(db: Db["db"]) {
+async function seedInventory(db: Db["db"], shopId: number) {
   const admin = await db.query.users.findFirst({
-    where: eq(schema.users.role, "admin"),
+    where: and(eq(schema.users.shopId, shopId), eq(schema.users.role, "admin")),
     columns: { id: true },
   });
   if (!admin) throw new Error("Seed: admin user must exist before inventory");
 
-  const existing = new Set(
-    (await db.select({ name: schema.inventoryItems.name }).from(schema.inventoryItems)).map((r) =>
-      r.name.trim().toLowerCase()
-    )
-  );
+  // Only into an empty stockroom, like the menu above. Matching item by item put starter items
+  // the shop had since renamed or deleted back on the shelf, with stock nobody has.
+  const [{ value: itemCount }] = await db
+    .select({ value: count() })
+    .from(schema.inventoryItems)
+    .where(eq(schema.inventoryItems.shopId, shopId));
+  if (itemCount > 0) {
+    console.log("• inventory: items already present, skipping");
+    return;
+  }
 
-  let created = 0;
   await db.transaction(async (tx) => {
     for (const row of INVENTORY_ITEMS) {
-      if (existing.has(row.name.toLowerCase())) continue;
-
       const packSizeBase = round3(toBaseQty(row.packSize, row.displayUnit, row.baseUnit));
       const unitCost = round6(row.packPrice / packSizeBase);
 
       const [item] = await tx
         .insert(schema.inventoryItems)
         .values({
-          name: row.name,
+          shopId,
+          name: capsName(row.name),
           baseUnit: row.baseUnit,
           displayUnit: row.displayUnit,
           packSize: packSizeBase,
@@ -235,6 +290,7 @@ async function seedInventory(db: Db["db"]) {
         .returning({ id: schema.inventoryItems.id });
 
       await tx.insert(schema.stockMovements).values({
+        shopId,
         inventoryItemId: item.id,
         type: "opening",
         quantityDelta: packSizeBase,
@@ -243,15 +299,10 @@ async function seedInventory(db: Db["db"]) {
         note: `Opening stock (seed) — 1 ${row.packLabel} @ Rs ${row.packPrice}`,
         createdBy: admin.id,
       });
-      created++;
     }
   });
 
-  console.log(
-    created > 0
-      ? `• inventory: seeded ${created} items with opening stock (${INVENTORY_ITEMS.length - created} already present)`
-      : "• inventory: all items already present, skipping"
-  );
+  console.log(`• inventory: seeded ${INVENTORY_ITEMS.length} items with opening stock`);
 }
 
 async function main() {
@@ -262,15 +313,17 @@ async function main() {
 
   const { pool, db } = createDb(url);
   try {
-    await seedAdmin(db);
-    await seedSettings(db);
-    await seedMenu(db);
-    await seedInventory(db);
+    const shopId = await seedShop(db);
+    await seedSuperAdmin(db);
+    await seedAdmin(db, shopId);
+    await seedSettings(db, shopId);
+    await seedMenu(db, shopId);
+    await seedInventory(db, shopId);
 
     const [settingsRow] = await db
       .select({ shopName: schema.settings.shopName })
       .from(schema.settings)
-      .where(eq(schema.settings.id, 1));
+      .where(eq(schema.settings.shopId, shopId));
     console.log(`Done. Shop: ${settingsRow?.shopName ?? "?"}`);
   } finally {
     await pool.end();

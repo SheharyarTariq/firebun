@@ -18,7 +18,7 @@ import SectionHeading from "@/components/common/SectionHeading";
 import Toggle from "@/components/common/Toggle";
 import type { VariantDealUsage, VariantFull } from "@/server/menu/queries";
 import { callAction } from "@/utils/call-action";
-import { parseNumberInput } from "@/utils/helper";
+import { capsName, DEFAULT_SIZE, isDefaultSize, parseNumberInput } from "@/utils/helper";
 import { routes } from "@/utils/routes";
 import { validateAndSetErrors } from "@/utils/validation";
 import { variantSchema } from "../../schema";
@@ -31,7 +31,7 @@ interface VariantSheetProps {
   variant?: VariantFull;
   /** Deals have one "size": hide the name and delete. */
   isDealPrice: boolean;
-  /** The item has only this size, so "Regular" is just "the price". */
+  /** The item has only the default size, so that size is just "the price". */
   sole: boolean;
   /**
    * Editing only: what a delete would cost and the one thing that can still refuse it. Sold
@@ -57,7 +57,7 @@ export default function VariantSheet({
   deleteBlock,
 }: VariantSheetProps) {
   // A lone size named something else keeps its field so it can be renamed back.
-  const hideName = isDealPrice || (sole && variant?.name === "Regular");
+  const hideName = isDealPrice || (sole && !!variant && isDefaultSize(variant.name));
   const [name, setName] = useState(variant?.name ?? "");
   const [price, setPrice] = useState(variant ? String(variant.price) : "");
   const [isActive, setIsActive] = useState(variant?.isActive ?? true);
@@ -71,7 +71,7 @@ export default function VariantSheet({
 
   /** The form as the server wants it. `active` lets Hide save the typed edits too. */
   const buildValues = (active = isActive) => ({
-    name: hideName ? "Regular" : name,
+    name: hideName ? DEFAULT_SIZE : name,
     price: parseNumberInput(price),
     isActive: active,
   });
@@ -88,7 +88,7 @@ export default function VariantSheet({
         toast.error(result.error);
         return;
       }
-      toast.success(variant ? `${values.name === "Regular" ? "Price" : values.name} saved` : `${values.name} added`);
+      toast.success(variant ? `${isDefaultSize(values.name) ? "Price" : capsName(values.name)} saved` : `${capsName(values.name)} added`);
       onOpenChange(false);
     });
   };
@@ -123,7 +123,7 @@ export default function VariantSheet({
         toast.error(result.error);
         return;
       }
-      toast.success(`${variant.name === "Regular" ? "Price" : variant.name} hidden`);
+      toast.success(`${isDefaultSize(variant.name) ? "Price" : variant.name} hidden`);
       setConfirmDelete(false);
       onOpenChange(false);
     });
@@ -216,7 +216,7 @@ export default function VariantSheet({
             label="Size name"
             placeholder="e.g. M, Large, 1.5 Litre"
             autoComplete="off"
-            autoCapitalize="words"
+            caps
             data-autofocus={variant ? undefined : "true"}
             value={name}
             onChange={(e) => {

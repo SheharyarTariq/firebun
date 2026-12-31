@@ -54,13 +54,16 @@ export default function PlacedBar({ placed, printing, printOutcome = null, onPri
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-success text-white">
             <Check className="h-4 w-4" strokeWidth={3} />
           </span>
-          {/* The order number is what the cashier reads out, so it never truncates; the rest may. */}
-          <span className="flex min-w-0 flex-1 items-baseline gap-1 text-sm">
-            <span className="shrink-0 font-semibold">Order {formatOrderNumber(placed.dailySeq)}</span>
-            <span className="truncate">
-              {placed.duplicate ? "already placed" : "placed"}
-              <span className="text-ink-muted"> · {formatMoney(placed.total)}</span>
-            </span>
+          {/*
+            * The number is what the cashier reads out and the amount is what they collect, so
+            * neither truncates. The green tick already says "placed"; spelling it out cut the
+            * amount to "Order #012 pl…" on a phone.
+            */}
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-sm">
+            <span className="sr-only">{placed.duplicate ? "Already placed:" : "Order placed:"}</span>
+            <span className="shrink-0 font-semibold">{formatOrderNumber(placed.dailySeq)}</span>
+            <span className="shrink-0 tabular-nums">· {formatMoney(placed.total)}</span>
+            {placed.duplicate && <span className="truncate text-ink-muted">· already placed</span>}
           </span>
           <button
             type="button"

@@ -17,7 +17,7 @@ import HeroStat from "@/components/layout/page-header/hero-stat";
 import type { OrderStatus } from "@/db/schema/orders";
 import type { DaySummary, OrderListRow } from "@/server/orders/queries";
 import { cn } from "@/utils/cn";
-import { formatBusinessDate, formatMoney, formatOrderNumber, formatTime, shiftIsoDate, type DateRange } from "@/utils/helper";
+import { formatBusinessDate, formatMoney, formatOrderNumber, formatPhone, formatTime, shiftIsoDate, type DateRange } from "@/utils/helper";
 import { routes } from "@/utils/routes";
 import DateRangeSheet from "./date-range-sheet";
 import { ORDER_TYPE_LABELS, STATUS_BADGE, STATUS_LABELS, lineLabel } from "./format";
@@ -202,9 +202,13 @@ export default function OrdersScreen({ orders, summary, unpaid, businessDate, ra
                       <span className="block truncate text-sm">
                         {order.items.map((i) => `${i.quantity}× ${lineLabel(i.nameSnapshot, i.variantNameSnapshot)}`).join(", ")}
                       </span>
-                      <span className="block text-xs text-muted">
-                        {formatTime(order.createdAt)} · {ORDER_TYPE_LABELS[order.orderType]} · {order.createdByUser.name}
-                        {order.customerPhone ? ` · ${order.customerPhone}` : ""}
+                      {/* Who it is for comes before who rang it up: every order carries a name or a phone. */}
+                      <span className="block truncate text-xs text-muted">
+                        {formatTime(order.createdAt)} · {ORDER_TYPE_LABELS[order.orderType]}
+                        {order.customerName || order.customerPhone
+                          ? ` · ${[order.customerName, order.customerPhone && formatPhone(order.customerPhone)].filter(Boolean).join(" ")}`
+                          : ""}
+                        {` · by ${order.createdByUser.name}`}
                       </span>
                     </span>
                     <span className="flex shrink-0 flex-col items-end gap-1">

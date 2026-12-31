@@ -1,11 +1,11 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { expenses, type Expense } from "@/db/schema";
-import type { CurrentUser } from "@/server/auth/dal";
+import type { ShopUser } from "@/server/auth/dal";
 import { ServiceError } from "@/server/errors";
 import { getSettings } from "@/server/settings/queries";
-import { roundMoney, titleCaseName, toIsoDate } from "@/utils/helper";
+import { capsName, roundMoney, toIsoDate } from "@/utils/helper";
 
 export interface ExpenseInput {
   category: string;
@@ -22,40 +22,43 @@ function normalise(input: ExpenseInput) {
   const amount = roundMoney(input.amount);
   if (!(amount > 0)) throw new ServiceError("Amount must be more than 0.", { amount: "Must be more than 0" });
   return {
-    category: titleCaseName(input.category),
+    category: capsName(input.category),
     amount,
     description: input.description.trim(),
     expenseDate: input.expenseDate,
   };
 }
 
-export async function createExpense(input: ExpenseInput, user: CurrentUser): Promise<Expense> {
+export async function createExpense(input: ExpenseInput, user: ShopUser): Promise<Expense> {
   if (user.role !== "admin") {
-    const settings = await getSettings();
+    const settings = await getSettings(user.shopId);
     if (!settings.staffCanAddExpenses) {
       throw new ServiceError("Staff cannot add expenses. Ask an admin.");
     }
   }
   const [row] = await getDb()
     .insert(expenses)
-    .values({ ...normalise(input), createdBy: user.id })
+    .values({ ...normalise(input), shopId: user.shopId, createdBy: user.id })
     .returning();
   return row;
 }
 
-export async function updateExpense(id: number, input: ExpenseInput, user: CurrentUser): Promise<Expense> {
+export async function updateExpense(id: number, input: ExpenseInput, user: ShopUser): Promise<Expense> {
   if (user.role !== "admin") throw new ServiceError("Only an admin can edit expenses.");
   const [row] = await getDb()
     .update(expenses)
     .set({ ...normalise(input), updatedBy: user.id, updatedAt: new Date() })
-    .where(eq(expenses.id, id))
+    .where(and(eq(expenses.id, id), eq(expenses.shopId, user.shopId)))
     .returning();
   if (!row) throw new ServiceError("Expense not found.");
   return row;
 }
 
-export async function deleteExpense(id: number, user: CurrentUser): Promise<void> {
+export async function deleteExpense(id: number, user: ShopUser): Promise<void> {
   if (user.role !== "admin") throw new ServiceError("Only an admin can delete expenses.");
-  const [row] = await getDb().delete(expenses).where(eq(expenses.id, id)).returning({ id: expenses.id });
+  const [row] = await getDb()
+    .delete(expenses)
+    .where(and(eq(expenses.id, id), eq(expenses.shopId, user.shopId)))
+    .returning({ id: expenses.id });
   if (!row) throw new ServiceError("Expense not found.");
 }

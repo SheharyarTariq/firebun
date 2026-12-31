@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, eq, inArray, max, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, max, ne } from "drizzle-orm";
 import { getDb, type DbOrTx } from "@/db";
 import {
   dealSlotOptions,
@@ -11,8 +11,16 @@ import {
   recipes,
   type MenuItemKind,
 } from "@/db/schema";
+import type { ShopId } from "@/server/auth/shop";
 import { ServiceError } from "@/server/errors";
-import { roundMoney, slugify, titleCaseName } from "@/utils/helper";
+import { suggestFoodImage } from "@/utils/food-images";
+import { capsName, roundMoney, slugify } from "@/utils/helper";
+
+/**
+ * Every function takes the caller's shop and finds each record it is given by id *within*
+ * that shop, so another shop's id is "not found". New rows are stamped with the shop; the
+ * two-column foreign keys then refuse any link to a row of another shop.
+ */
 
 const round3 = (n: number) => Math.round((n + Number.EPSILON) * 1e3) / 1e3;
 
@@ -20,32 +28,64 @@ const round3 = (n: number) => Math.round((n + Number.EPSILON) * 1e3) / 1e3;
 // Categories
 // ---------------------------------------------------------------------------
 
-export async function createCategory(name: string) {
+/**
+ * One category per name in a shop, whatever case it was typed in. Names are stored in
+ * capitals (`capsName`), so this is a plain comparison; the unique index backs it up.
+ */
+async function assertCategoryNameFree(db: DbOrTx, shopId: ShopId, name: string, exceptId?: number) {
+  if (!name) throw new ServiceError("Give the category a name.", { name: "Required" });
+  const [dup] = await db
+    .select({ id: menuCategories.id })
+    .from(menuCategories)
+    .where(
+      and(
+        eq(menuCategories.shopId, shopId),
+        eq(menuCategories.name, name),
+        exceptId ? ne(menuCategories.id, exceptId) : undefined
+      )
+    );
+  if (dup) throw new ServiceError(`There is already a category called ${name}.`, { name: `${name} already exists` });
+}
+
+export async function createCategory(shopId: ShopId, rawName: string) {
   const db = getDb();
-  const [{ m }] = await db.select({ m: max(menuCategories.sortOrder) }).from(menuCategories);
+  const name = capsName(rawName);
+  await assertCategoryNameFree(db, shopId, name);
+  const [{ m }] = await db
+    .select({ m: max(menuCategories.sortOrder) })
+    .from(menuCategories)
+    .where(eq(menuCategories.shopId, shopId));
   const [row] = await db
     .insert(menuCategories)
-    .values({ name: titleCaseName(name), sortOrder: (m ?? -1) + 1 })
+    .values({ shopId, name, sortOrder: (m ?? -1) + 1 })
     .returning();
   return row;
 }
 
-export async function updateCategory(id: number, input: { name: string; isActive: boolean }) {
-  const [row] = await getDb()
+export async function updateCategory(
+  shopId: ShopId,
+  id: number,
+  input: { name: string; isActive: boolean }
+) {
+  const db = getDb();
+  const name = capsName(input.name);
+  await assertCategoryNameFree(db, shopId, name, id);
+  const [row] = await db
     .update(menuCategories)
-    .set({ name: titleCaseName(input.name), isActive: input.isActive })
-    .where(eq(menuCategories.id, id))
+    .set({ name, isActive: input.isActive })
+    .where(and(eq(menuCategories.id, id), eq(menuCategories.shopId, shopId)))
     .returning();
   if (!row) throw new ServiceError("Category not found.");
   return row;
 }
 
 /** Swaps the category with its neighbour and renumbers sort_order 0..n-1. */
-export async function moveCategory(id: number, direction: "up" | "down") {
+export async function moveCategory(shopId: ShopId, id: number, direction: "up" | "down") {
   await getDb().transaction(async (tx) => {
     const all = await tx
       .select({ id: menuCategories.id })
       .from(menuCategories)
+      .where(eq(menuCategories.shopId, shopId))
       .orderBy(asc(menuCategories.sortOrder), asc(menuCategories.name));
     const index = all.findIndex((c) => c.id === id);
     if (index < 0) throw new ServiceError("Category not found.");
@@ -55,28 +95,41 @@ export async function moveCategory(id: number, direction: "up" | "down") {
     const order = all.map((c) => c.id);
     [order[index], order[target]] = [order[target], order[index]];
     for (let i = 0; i < order.length; i++) {
-      await tx.update(menuCategories).set({ sortOrder: i }).where(eq(menuCategories.id, order[i]));
+      await tx
+        .update(menuCategories)
+        .set({ sortOrder: i })
+        .where(and(eq(menuCategories.id, order[i]), eq(menuCategories.shopId, shopId)));
     }
   });
 }
 
 /** Only an empty category can go; items must be moved or deleted first. */
-export async function deleteCategory(id: number) {
+export async function deleteCategory(shopId: ShopId, id: number) {
   await getDb().transaction(async (tx) => {
-    const [category] = await tx.select().from(menuCategories).where(eq(menuCategories.id, id)).for("update");
+    const [category] = await tx
+      .select()
+      .from(menuCategories)
+      .where(and(eq(menuCategories.id, id), eq(menuCategories.shopId, shopId)))
+      .for("update");
     if (!category) throw new ServiceError("Category not found.");
     const [{ n }] = await tx.select({ n: count() }).from(menuItems).where(eq(menuItems.categoryId, id));
     if (n > 0) {
       throw new ServiceError(`${category.name} still has ${n} item${n === 1 ? "" : "s"}. Move or delete them first.`);
     }
-    await tx.delete(menuCategories).where(eq(menuCategories.id, id));
+    await tx
+      .delete(menuCategories)
+      .where(and(eq(menuCategories.id, id), eq(menuCategories.shopId, shopId)));
 
     const rest = await tx
       .select({ id: menuCategories.id })
       .from(menuCategories)
+      .where(eq(menuCategories.shopId, shopId))
       .orderBy(asc(menuCategories.sortOrder), asc(menuCategories.name));
     for (let i = 0; i < rest.length; i++) {
-      await tx.update(menuCategories).set({ sortOrder: i }).where(eq(menuCategories.id, rest[i].id));
+      await tx
+        .update(menuCategories)
+        .set({ sortOrder: i })
+        .where(and(eq(menuCategories.id, rest[i].id), eq(menuCategories.shopId, shopId)));
     }
   });
 }
@@ -95,16 +148,17 @@ export interface CreateMenuItemInput {
   name: string;
   kind: MenuItemKind;
   description?: string | null;
+  imageUrl: string | null;
   variants: VariantInput[];
 }
 
 function assertUniqueVariantNames(variants: VariantInput[]) {
   const seen = new Set<string>();
   for (const v of variants) {
-    const key = v.name.trim().toLowerCase();
+    const key = capsName(v.name);
     if (!key) throw new ServiceError("Every size needs a name.", { variants: "Missing name" });
     if (seen.has(key)) {
-      throw new ServiceError(`Size "${v.name.trim()}" is listed twice.`, {
+      throw new ServiceError(`Size ${key} is listed twice.`, {
         variants: "Duplicate size",
       });
     }
@@ -112,7 +166,40 @@ function assertUniqueVariantNames(variants: VariantInput[]) {
   }
 }
 
-async function uniqueSlug(tx: DbOrTx, name: string, exceptId?: number): Promise<string> {
+/**
+ * One menu item (or deal) per name in a shop: "nuggets" and "NUGGETS" are the same item, so
+ * the second is refused rather than becoming a twin on the counter and in the reports. Hidden
+ * items count too — the answer then is to show the old one again.
+ */
+async function assertItemNameFree(tx: DbOrTx, shopId: ShopId, name: string, exceptId?: number) {
+  if (!name) throw new ServiceError("Give it a name.", { name: "Required" });
+  const [dup] = await tx
+    .select({ isActive: menuItems.isActive, category: menuCategories.name })
+    .from(menuItems)
+    .innerJoin(menuCategories, eq(menuCategories.id, menuItems.categoryId))
+    .where(
+      and(
+        eq(menuItems.shopId, shopId),
+        eq(menuItems.name, name),
+        exceptId ? ne(menuItems.id, exceptId) : undefined
+      )
+    );
+  if (!dup) return;
+  throw new ServiceError(
+    dup.isActive
+      ? `${name} is already on the menu, under ${dup.category}.`
+      : `${name} already exists under ${dup.category}, hidden. Show it again instead of adding it twice.`,
+    { name: dup.isActive ? `Already on the menu, under ${dup.category}` : `Already exists under ${dup.category}, hidden` }
+  );
+}
+
+/** Unique within the shop: two shops can both sell a "zinger-burger". */
+async function uniqueSlug(
+  tx: DbOrTx,
+  shopId: ShopId,
+  name: string,
+  exceptId?: number
+): Promise<string> {
   const base = slugify(name) || "item";
   for (let n = 0; n < 50; n++) {
     const candidate = n === 0 ? base : `${base}-${n + 1}`;
@@ -120,16 +207,21 @@ async function uniqueSlug(tx: DbOrTx, name: string, exceptId?: number): Promise<
       .select({ id: menuItems.id })
       .from(menuItems)
       .where(
-        exceptId
-          ? and(eq(menuItems.slug, candidate), ne(menuItems.id, exceptId))
-          : eq(menuItems.slug, candidate)
+        and(
+          eq(menuItems.shopId, shopId),
+          eq(menuItems.slug, candidate),
+          exceptId ? ne(menuItems.id, exceptId) : undefined
+        )
       );
     if (!existing) return candidate;
   }
   return `${base}-${Date.now()}`;
 }
 
-export async function createMenuItem(input: CreateMenuItemInput): Promise<{ id: number }> {
+export async function createMenuItem(
+  shopId: ShopId,
+  input: CreateMenuItemInput
+): Promise<{ id: number }> {
   if (input.variants.length === 0) {
     throw new ServiceError("Add at least one price.", { variants: "Required" });
   }
@@ -139,8 +231,10 @@ export async function createMenuItem(input: CreateMenuItemInput): Promise<{ id: 
     const [category] = await tx
       .select({ id: menuCategories.id })
       .from(menuCategories)
-      .where(eq(menuCategories.id, input.categoryId));
+      .where(and(eq(menuCategories.id, input.categoryId), eq(menuCategories.shopId, shopId)));
     if (!category) throw new ServiceError("Pick a category.", { categoryId: "Unknown category" });
+    const name = capsName(input.name);
+    await assertItemNameFree(tx, shopId, name);
 
     const [{ m }] = await tx
       .select({ m: max(menuItems.sortOrder) })
@@ -150,19 +244,22 @@ export async function createMenuItem(input: CreateMenuItemInput): Promise<{ id: 
     const [item] = await tx
       .insert(menuItems)
       .values({
+        shopId,
         categoryId: input.categoryId,
-        name: titleCaseName(input.name),
+        name,
         kind: input.kind,
-        slug: await uniqueSlug(tx, input.name),
+        slug: await uniqueSlug(tx, shopId, name),
         description: input.description?.trim() || null,
+        imageUrl: input.imageUrl,
         sortOrder: (m ?? -1) + 1,
       })
       .returning({ id: menuItems.id });
 
     await tx.insert(menuItemVariants).values(
       input.variants.map((v, i) => ({
+        shopId,
         menuItemId: item.id,
-        name: titleCaseName(v.name),
+        name: capsName(v.name),
         price: roundMoney(v.price),
         sortOrder: i,
       }))
@@ -177,12 +274,12 @@ export async function createMenuItem(input: CreateMenuItemInput): Promise<{ id: 
  * so hidden ones are not in `itemIds`: they keep their slots, and the submitted ids fill the
  * positions the submitted items held, in their new order. Renumbers 0..n-1.
  */
-export async function reorderMenuItems(categoryId: number, itemIds: number[]) {
+export async function reorderMenuItems(shopId: ShopId, categoryId: number, itemIds: number[]) {
   await getDb().transaction(async (tx) => {
     const all = await tx
       .select({ id: menuItems.id })
       .from(menuItems)
-      .where(eq(menuItems.categoryId, categoryId))
+      .where(and(eq(menuItems.categoryId, categoryId), eq(menuItems.shopId, shopId)))
       .orderBy(asc(menuItems.sortOrder), asc(menuItems.name))
       .for("update");
 
@@ -195,7 +292,10 @@ export async function reorderMenuItems(categoryId: number, itemIds: number[]) {
     let next = 0;
     const order = all.map((i) => (moved.has(i.id) ? itemIds[next++] : i.id));
     for (let i = 0; i < order.length; i++) {
-      await tx.update(menuItems).set({ sortOrder: i }).where(eq(menuItems.id, order[i]));
+      await tx
+        .update(menuItems)
+        .set({ sortOrder: i })
+        .where(and(eq(menuItems.id, order[i]), eq(menuItems.shopId, shopId)));
     }
   });
 }
@@ -204,24 +304,30 @@ export interface UpdateMenuItemInput {
   categoryId: number;
   name: string;
   description?: string | null;
+  imageUrl: string | null;
   isActive: boolean;
   isAvailable: boolean;
   showOnPublicMenu: boolean;
 }
 
-export async function updateMenuItem(id: number, input: UpdateMenuItemInput) {
+export async function updateMenuItem(shopId: ShopId, id: number, input: UpdateMenuItemInput) {
   return getDb().transaction(async (tx) => {
-    const [existing] = await tx.select().from(menuItems).where(eq(menuItems.id, id)).for("update");
+    const [existing] = await tx
+      .select()
+      .from(menuItems)
+      .where(and(eq(menuItems.id, id), eq(menuItems.shopId, shopId)))
+      .for("update");
     if (!existing) throw new ServiceError("Menu item not found.");
 
     const [category] = await tx
       .select({ id: menuCategories.id })
       .from(menuCategories)
-      .where(eq(menuCategories.id, input.categoryId));
+      .where(and(eq(menuCategories.id, input.categoryId), eq(menuCategories.shopId, shopId)));
     if (!category) throw new ServiceError("Pick a category.", { categoryId: "Unknown category" });
 
     // Normalise once: the same text typed again must keep the item's existing slug.
-    const name = titleCaseName(input.name);
+    const name = capsName(input.name);
+    await assertItemNameFree(tx, shopId, name, id);
 
     // A moved item goes to the end of its new category rather than reusing its old number.
     let sortOrder = existing.sortOrder;
@@ -239,25 +345,65 @@ export async function updateMenuItem(id: number, input: UpdateMenuItemInput) {
         categoryId: input.categoryId,
         sortOrder,
         name,
-        slug: existing.name === name && existing.slug ? existing.slug : await uniqueSlug(tx, name, id),
+        slug:
+          existing.name === name && existing.slug
+            ? existing.slug
+            : await uniqueSlug(tx, shopId, name, id),
         description: input.description?.trim() || null,
+        imageUrl: input.imageUrl,
         isActive: input.isActive,
         isAvailable: input.isAvailable,
         showOnPublicMenu: input.showOnPublicMenu,
         updatedAt: new Date(),
       })
-      .where(eq(menuItems.id, id))
+      .where(and(eq(menuItems.id, id), eq(menuItems.shopId, shopId)))
       .returning();
     return row;
   });
 }
 
+/**
+ * Gives every item on the menu that has no picture the one its name suggests; a picture
+ * somebody chose is never replaced. Returns how many got one.
+ */
+export async function addSuggestedImages(shopId: ShopId): Promise<number> {
+  return getDb().transaction(async (tx) => {
+    const items = await tx
+      .select({
+        id: menuItems.id,
+        name: menuItems.name,
+        kind: menuItems.kind,
+        description: menuItems.description,
+        categoryName: menuCategories.name,
+      })
+      .from(menuItems)
+      .innerJoin(menuCategories, eq(menuCategories.id, menuItems.categoryId))
+      .where(and(eq(menuItems.shopId, shopId), eq(menuItems.isActive, true), isNull(menuItems.imageUrl)))
+      .for("update", { of: menuItems });
+
+    const idsByImage = new Map<string, number[]>();
+    for (const item of items) {
+      const imageUrl = suggestFoodImage(item);
+      if (imageUrl) idsByImage.set(imageUrl, [...(idsByImage.get(imageUrl) ?? []), item.id]);
+    }
+    let changed = 0;
+    for (const [imageUrl, ids] of idsByImage) {
+      await tx
+        .update(menuItems)
+        .set({ imageUrl, updatedAt: new Date() })
+        .where(and(eq(menuItems.shopId, shopId), inArray(menuItems.id, ids)));
+      changed += ids.length;
+    }
+    return changed;
+  });
+}
+
 /** Sold-out toggle. Staff may call this from the counter. */
-export async function setItemAvailability(id: number, isAvailable: boolean) {
+export async function setItemAvailability(shopId: ShopId, id: number, isAvailable: boolean) {
   const [row] = await getDb()
     .update(menuItems)
     .set({ isAvailable, updatedAt: new Date() })
-    .where(eq(menuItems.id, id))
+    .where(and(eq(menuItems.id, id), eq(menuItems.shopId, shopId)))
     .returning({ id: menuItems.id, isAvailable: menuItems.isAvailable });
   if (!row) throw new ServiceError("Menu item not found.");
   return row;
@@ -279,16 +425,19 @@ async function assertVariantNameFree(
     .where(
       and(
         eq(menuItemVariants.menuItemId, itemId),
-        sql`lower(${menuItemVariants.name}) = ${name.trim().toLowerCase()}`,
+        eq(menuItemVariants.name, capsName(name)),
         exceptId ? ne(menuItemVariants.id, exceptId) : undefined
       )
     );
-  if (dup) throw new ServiceError(`There is already a size called "${name.trim()}".`, { name: "Already used" });
+  if (dup) throw new ServiceError(`There is already a size called ${capsName(name)}.`, { name: `${capsName(name)} already exists` });
 }
 
-export async function addVariant(itemId: number, input: VariantInput) {
+export async function addVariant(shopId: ShopId, itemId: number, input: VariantInput) {
   return getDb().transaction(async (tx) => {
-    const [item] = await tx.select({ id: menuItems.id }).from(menuItems).where(eq(menuItems.id, itemId));
+    const [item] = await tx
+      .select({ id: menuItems.id })
+      .from(menuItems)
+      .where(and(eq(menuItems.id, itemId), eq(menuItems.shopId, shopId)));
     if (!item) throw new ServiceError("Menu item not found.");
     await assertVariantNameFree(tx, itemId, input.name);
     const [{ m }] = await tx
@@ -298,8 +447,9 @@ export async function addVariant(itemId: number, input: VariantInput) {
     const [row] = await tx
       .insert(menuItemVariants)
       .values({
+        shopId,
         menuItemId: itemId,
-        name: titleCaseName(input.name),
+        name: capsName(input.name),
         price: roundMoney(input.price),
         sortOrder: (m ?? -1) + 1,
       })
@@ -309,11 +459,16 @@ export async function addVariant(itemId: number, input: VariantInput) {
 }
 
 export async function updateVariant(
+  shopId: ShopId,
   id: number,
   input: VariantInput & { isActive: boolean }
 ) {
   return getDb().transaction(async (tx) => {
-    const [variant] = await tx.select().from(menuItemVariants).where(eq(menuItemVariants.id, id)).for("update");
+    const [variant] = await tx
+      .select()
+      .from(menuItemVariants)
+      .where(and(eq(menuItemVariants.id, id), eq(menuItemVariants.shopId, shopId)))
+      .for("update");
     if (!variant) throw new ServiceError("Size not found.");
     await assertVariantNameFree(tx, variant.menuItemId, input.name, id);
 
@@ -335,8 +490,8 @@ export async function updateVariant(
 
     const [row] = await tx
       .update(menuItemVariants)
-      .set({ name: titleCaseName(input.name), price: roundMoney(input.price), isActive: input.isActive })
-      .where(eq(menuItemVariants.id, id))
+      .set({ name: capsName(input.name), price: roundMoney(input.price), isActive: input.isActive })
+      .where(and(eq(menuItemVariants.id, id), eq(menuItemVariants.shopId, shopId)))
       .returning();
     return row;
   });
@@ -346,9 +501,13 @@ export async function updateVariant(
  * Removes an item with its sizes, recipes and deal slots. Refused once any size has been
  * sold or is offered inside a deal — those keep their history and are hidden instead.
  */
-export async function deleteMenuItem(id: number) {
+export async function deleteMenuItem(shopId: ShopId, id: number) {
   await getDb().transaction(async (tx) => {
-    const [item] = await tx.select().from(menuItems).where(eq(menuItems.id, id)).for("update");
+    const [item] = await tx
+      .select()
+      .from(menuItems)
+      .where(and(eq(menuItems.id, id), eq(menuItems.shopId, shopId)))
+      .for("update");
     if (!item) throw new ServiceError("Menu item not found.");
     const variantIds = (
       await tx.select({ id: menuItemVariants.id }).from(menuItemVariants).where(eq(menuItemVariants.menuItemId, id))
@@ -368,13 +527,17 @@ export async function deleteMenuItem(id: number) {
 
     // Recipes and deal slots (with their options) cascade from the sizes.
     if (variantIds.length > 0) await tx.delete(menuItemVariants).where(inArray(menuItemVariants.id, variantIds));
-    await tx.delete(menuItems).where(eq(menuItems.id, id));
+    await tx.delete(menuItems).where(and(eq(menuItems.id, id), eq(menuItems.shopId, shopId)));
   });
 }
 
-export async function deleteVariant(id: number) {
+export async function deleteVariant(shopId: ShopId, id: number) {
   await getDb().transaction(async (tx) => {
-    const [variant] = await tx.select().from(menuItemVariants).where(eq(menuItemVariants.id, id)).for("update");
+    const [variant] = await tx
+      .select()
+      .from(menuItemVariants)
+      .where(and(eq(menuItemVariants.id, id), eq(menuItemVariants.shopId, shopId)))
+      .for("update");
     if (!variant) throw new ServiceError("Size not found.");
 
     const [{ n: siblings }] = await tx
@@ -395,7 +558,9 @@ export async function deleteVariant(id: number) {
       throw new ServiceError("This size is offered in a deal. Remove it from the deal first, or hide it.");
     }
 
-    await tx.delete(menuItemVariants).where(eq(menuItemVariants.id, id)); // recipes cascade
+    await tx
+      .delete(menuItemVariants)
+      .where(and(eq(menuItemVariants.id, id), eq(menuItemVariants.shopId, shopId))); // recipes cascade
   });
 }
 
@@ -403,20 +568,31 @@ export async function deleteVariant(id: number) {
 // Recipes
 // ---------------------------------------------------------------------------
 
-export async function setRecipeLine(variantId: number, inventoryItemId: number, quantityBase: number) {
+export async function setRecipeLine(
+  shopId: ShopId,
+  variantId: number,
+  inventoryItemId: number,
+  quantityBase: number
+) {
   const qty = round3(quantityBase);
   if (!(qty > 0)) throw new ServiceError("Quantity must be more than 0.", { qty: "Must be more than 0" });
 
   return getDb().transaction(async (tx) => {
-    const [variant] = await tx.select({ id: menuItemVariants.id }).from(menuItemVariants).where(eq(menuItemVariants.id, variantId));
+    const [variant] = await tx
+      .select({ id: menuItemVariants.id })
+      .from(menuItemVariants)
+      .where(and(eq(menuItemVariants.id, variantId), eq(menuItemVariants.shopId, shopId)));
     if (!variant) throw new ServiceError("Size not found.");
-    const [ingredient] = await tx.select({ id: inventoryItems.id, isActive: inventoryItems.isActive }).from(inventoryItems).where(eq(inventoryItems.id, inventoryItemId));
+    const [ingredient] = await tx
+      .select({ id: inventoryItems.id, isActive: inventoryItems.isActive })
+      .from(inventoryItems)
+      .where(and(eq(inventoryItems.id, inventoryItemId), eq(inventoryItems.shopId, shopId)));
     if (!ingredient) throw new ServiceError("Ingredient not found.", { inventoryItemId: "Unknown item" });
     if (!ingredient.isActive) throw new ServiceError("That inventory item is inactive.", { inventoryItemId: "Inactive" });
 
     const [row] = await tx
       .insert(recipes)
-      .values({ variantId, inventoryItemId, quantity: qty })
+      .values({ shopId, variantId, inventoryItemId, quantity: qty })
       .onConflictDoUpdate({
         target: [recipes.variantId, recipes.inventoryItemId],
         set: { quantity: qty },
@@ -426,8 +602,11 @@ export async function setRecipeLine(variantId: number, inventoryItemId: number, 
   });
 }
 
-export async function removeRecipeLine(id: number) {
-  const [row] = await getDb().delete(recipes).where(eq(recipes.id, id)).returning({ id: recipes.id });
+export async function removeRecipeLine(shopId: ShopId, id: number) {
+  const [row] = await getDb()
+    .delete(recipes)
+    .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId)))
+    .returning({ id: recipes.id });
   if (!row) throw new ServiceError("Recipe line not found.");
 }
 
@@ -435,13 +614,24 @@ export async function removeRecipeLine(id: number) {
  * Replaces the target size's recipe with a copy of another size's. Sizes of the same item
  * by default; `crossItem` allows any single item (e.g. all pizzas share a base recipe).
  */
-export async function copyRecipe(fromVariantId: number, toVariantId: number, options: { crossItem?: boolean } = {}) {
+export async function copyRecipe(
+  shopId: ShopId,
+  fromVariantId: number,
+  toVariantId: number,
+  options: { crossItem?: boolean } = {}
+) {
   if (fromVariantId === toVariantId) throw new ServiceError("Pick a different size to copy from.");
   await getDb().transaction(async (tx) => {
+    // Both sizes must be this shop's, even when copying across items.
     const rows = await tx
       .select({ id: menuItemVariants.id, menuItemId: menuItemVariants.menuItemId })
       .from(menuItemVariants)
-      .where(inArray(menuItemVariants.id, [fromVariantId, toVariantId]));
+      .where(
+        and(
+          inArray(menuItemVariants.id, [fromVariantId, toVariantId]),
+          eq(menuItemVariants.shopId, shopId)
+        )
+      );
     if (rows.length !== 2) throw new ServiceError("Size not found.");
     if (!options.crossItem && rows[0].menuItemId !== rows[1].menuItemId) {
       throw new ServiceError("Recipes can only be copied between sizes of the same item.");
@@ -451,7 +641,12 @@ export async function copyRecipe(fromVariantId: number, toVariantId: number, opt
 
     await tx.delete(recipes).where(eq(recipes.variantId, toVariantId));
     await tx.insert(recipes).values(
-      source.map((r) => ({ variantId: toVariantId, inventoryItemId: r.inventoryItemId, quantity: r.quantity }))
+      source.map((r) => ({
+        shopId,
+        variantId: toVariantId,
+        inventoryItemId: r.inventoryItemId,
+        quantity: r.quantity,
+      }))
     );
   });
 }
@@ -466,31 +661,37 @@ export interface DealSlotInput {
   optionVariantIds: number[];
 }
 
-async function assertOptionsValid(tx: DbOrTx, ids: number[]) {
+async function assertOptionsValid(tx: DbOrTx, shopId: ShopId, ids: number[]) {
   const unique = [...new Set(ids)];
   if (unique.length === 0) throw new ServiceError("Pick at least one option.", { optionVariantIds: "Required" });
   const found = await tx
     .select({ id: menuItemVariants.id })
     .from(menuItemVariants)
     .innerJoin(menuItems, eq(menuItems.id, menuItemVariants.menuItemId))
-    .where(and(inArray(menuItemVariants.id, unique), eq(menuItems.kind, "single")));
+    .where(
+      and(
+        inArray(menuItemVariants.id, unique),
+        eq(menuItemVariants.shopId, shopId),
+        eq(menuItems.kind, "single")
+      )
+    );
   if (found.length !== unique.length) {
     throw new ServiceError("One of the options is not a valid menu size.", { optionVariantIds: "Invalid option" });
   }
   return unique;
 }
 
-export async function addDealSlot(dealVariantId: number, input: DealSlotInput) {
+export async function addDealSlot(shopId: ShopId, dealVariantId: number, input: DealSlotInput) {
   return getDb().transaction(async (tx) => {
     const [variant] = await tx
       .select({ id: menuItemVariants.id, kind: menuItems.kind })
       .from(menuItemVariants)
       .innerJoin(menuItems, eq(menuItems.id, menuItemVariants.menuItemId))
-      .where(eq(menuItemVariants.id, dealVariantId));
+      .where(and(eq(menuItemVariants.id, dealVariantId), eq(menuItemVariants.shopId, shopId)));
     if (!variant) throw new ServiceError("Deal not found.");
     if (variant.kind !== "deal") throw new ServiceError("Only deals can have slots.");
 
-    const ids = await assertOptionsValid(tx, input.optionVariantIds);
+    const ids = await assertOptionsValid(tx, shopId, input.optionVariantIds);
     const [{ m }] = await tx
       .select({ m: max(dealSlots.sortOrder) })
       .from(dealSlots)
@@ -498,35 +699,48 @@ export async function addDealSlot(dealVariantId: number, input: DealSlotInput) {
     const [slot] = await tx
       .insert(dealSlots)
       .values({
+        shopId,
         dealVariantId,
-        label: titleCaseName(input.label),
+        label: capsName(input.label),
         quantity: Math.max(1, Math.round(input.quantity)),
         sortOrder: (m ?? -1) + 1,
       })
       .returning();
-    await tx.insert(dealSlotOptions).values(ids.map((variantId) => ({ slotId: slot.id, variantId })));
+    await tx
+      .insert(dealSlotOptions)
+      .values(ids.map((variantId) => ({ shopId, slotId: slot.id, variantId })));
     return slot;
   });
 }
 
-export async function updateDealSlot(slotId: number, input: DealSlotInput) {
+export async function updateDealSlot(shopId: ShopId, slotId: number, input: DealSlotInput) {
   return getDb().transaction(async (tx) => {
-    const [slot] = await tx.select().from(dealSlots).where(eq(dealSlots.id, slotId)).for("update");
+    const [slot] = await tx
+      .select()
+      .from(dealSlots)
+      .where(and(eq(dealSlots.id, slotId), eq(dealSlots.shopId, shopId)))
+      .for("update");
     if (!slot) throw new ServiceError("Slot not found.");
-    const ids = await assertOptionsValid(tx, input.optionVariantIds);
+    const ids = await assertOptionsValid(tx, shopId, input.optionVariantIds);
 
     await tx
       .update(dealSlots)
-      .set({ label: titleCaseName(input.label), quantity: Math.max(1, Math.round(input.quantity)) })
-      .where(eq(dealSlots.id, slotId));
+      .set({ label: capsName(input.label), quantity: Math.max(1, Math.round(input.quantity)) })
+      .where(and(eq(dealSlots.id, slotId), eq(dealSlots.shopId, shopId)));
     await tx.delete(dealSlotOptions).where(eq(dealSlotOptions.slotId, slotId));
-    await tx.insert(dealSlotOptions).values(ids.map((variantId) => ({ slotId, variantId })));
+    await tx
+      .insert(dealSlotOptions)
+      .values(ids.map((variantId) => ({ shopId, slotId, variantId })));
   });
 }
 
-export async function deleteDealSlot(slotId: number) {
+export async function deleteDealSlot(shopId: ShopId, slotId: number) {
   await getDb().transaction(async (tx) => {
-    const [slot] = await tx.select().from(dealSlots).where(eq(dealSlots.id, slotId)).for("update");
+    const [slot] = await tx
+      .select()
+      .from(dealSlots)
+      .where(and(eq(dealSlots.id, slotId), eq(dealSlots.shopId, shopId)))
+      .for("update");
     if (!slot) throw new ServiceError("Slot not found.");
 
     // Past orders used to block this, which was odd once the whole deal became deletable.
@@ -541,6 +755,8 @@ export async function deleteDealSlot(slotId: number) {
       throw new ServiceError("A deal needs at least one thing in it. Add the replacement first, or delete the whole deal.");
     }
 
-    await tx.delete(dealSlots).where(eq(dealSlots.id, slotId)); // options cascade
+    await tx
+      .delete(dealSlots)
+      .where(and(eq(dealSlots.id, slotId), eq(dealSlots.shopId, shopId))); // options cascade
   });
 }

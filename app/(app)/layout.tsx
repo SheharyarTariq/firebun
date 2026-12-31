@@ -1,6 +1,6 @@
 import BottomNav, { type NavBadge } from "@/components/layout/bottom-nav";
 import OfflineBanner from "@/components/layout/offline-banner";
-import { getCurrentUser } from "@/server/auth/dal";
+import { requireShopUser } from "@/server/auth/dal";
 import { countInventoryAttention } from "@/server/inventory/queries";
 import { countItemsWithoutRecipe } from "@/server/menu/queries";
 import { countPendingOrders } from "@/server/orders/queries";
@@ -11,14 +11,15 @@ import { routes } from "@/utils/routes";
 export default async function AppLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  // One round trip for everything the shell needs; the inventory count is cheap enough to
-  // run for staff too rather than waiting on the role first.
-  const [user, settings, pendingCount, attention, missingRecipes] = await Promise.all([
-    getCurrentUser(),
-    getSettings(),
-    countPendingOrders(),
-    countInventoryAttention(),
-    countItemsWithoutRecipe(),
+  // The user comes first because every count is per shop; after that, one round trip for
+  // everything the shell needs (the inventory counts are cheap enough to run for staff too).
+  // A super admin has no shop and is sent to the platform from here.
+  const user = await requireShopUser();
+  const [settings, pendingCount, attention, missingRecipes] = await Promise.all([
+    getSettings(user.shopId),
+    countPendingOrders(user.shopId),
+    countInventoryAttention(user.shopId),
+    countItemsWithoutRecipe(user.shopId),
   ]);
 
   const badges: Partial<Record<string, NavBadge>> = {
