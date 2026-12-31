@@ -304,7 +304,7 @@ There is no test runner. Verification = typecheck + lint + build + walking throu
 `SEED_SUPER_ADMIN_EMAIL` / `SEED_SUPER_ADMIN_PASSWORD` (no default: that account sees every shop),
 and the `NEXT_PUBLIC_SUPABASE_*`
 keys for later Storage use. Public config lives in `config.ts`; secrets are read lazily in
-`server/env.ts`. `npm run db:seed` also seeds the shop's 27 starting inventory items
+`server/env.ts`. `npm run db:seed` also seeds shop 1's 27 starting inventory items, only while it has none
 (`db/seed-data/inventory.ts`) with one pack each as opening stock.
 
 ## Conventions worth knowing

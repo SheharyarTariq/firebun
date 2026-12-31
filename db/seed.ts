@@ -250,7 +250,7 @@ const round6 = (n: number) => Math.round((n + Number.EPSILON) * 1e6) / 1e6;
  * Inventory items with one pack each as opening stock. Inserts the item and its
  * `opening` ledger row directly (the seed cannot import server-only modules); the
  * cached quantity and average cost are exactly what applyMovement would set for a
- * new item. Skips names that already exist, so reruns are safe.
+ * new item. Only fills an empty inventory, so reruns are safe on a shop that is trading.
  */
 async function seedInventory(db: Db["db"], shopId: number) {
   const admin = await db.query.users.findFirst({
@@ -259,20 +259,19 @@ async function seedInventory(db: Db["db"], shopId: number) {
   });
   if (!admin) throw new Error("Seed: admin user must exist before inventory");
 
-  const existing = new Set(
-    (
-      await db
-        .select({ name: schema.inventoryItems.name })
-        .from(schema.inventoryItems)
-        .where(eq(schema.inventoryItems.shopId, shopId))
-    ).map((r) => capsName(r.name))
-  );
+  // Only into an empty stockroom, like the menu above. Matching item by item put starter items
+  // the shop had since renamed or deleted back on the shelf, with stock nobody has.
+  const [{ value: itemCount }] = await db
+    .select({ value: count() })
+    .from(schema.inventoryItems)
+    .where(eq(schema.inventoryItems.shopId, shopId));
+  if (itemCount > 0) {
+    console.log("• inventory: items already present, skipping");
+    return;
+  }
 
-  let created = 0;
   await db.transaction(async (tx) => {
     for (const row of INVENTORY_ITEMS) {
-      if (existing.has(capsName(row.name))) continue;
-
       const packSizeBase = round3(toBaseQty(row.packSize, row.displayUnit, row.baseUnit));
       const unitCost = round6(row.packPrice / packSizeBase);
 
@@ -300,15 +299,10 @@ async function seedInventory(db: Db["db"], shopId: number) {
         note: `Opening stock (seed) — 1 ${row.packLabel} @ Rs ${row.packPrice}`,
         createdBy: admin.id,
       });
-      created++;
     }
   });
 
-  console.log(
-    created > 0
-      ? `• inventory: seeded ${created} items with opening stock (${INVENTORY_ITEMS.length - created} already present)`
-      : "• inventory: all items already present, skipping"
-  );
+  console.log(`• inventory: seeded ${INVENTORY_ITEMS.length} items with opening stock`);
 }
 
 async function main() {
